@@ -1,0 +1,121 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import register, { _test } from "./index.js";
+
+describe("huashan-automation-guard plugin", () => {
+  const hooks: Record<string, Function> = {};
+  const api = {
+    pluginConfig: {},
+    config: {},
+    id: "huashan-automation-guard",
+    name: "Huashan Automation Guard",
+    logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() },
+    on: vi.fn((hookName: string, handler: Function) => {
+      hooks[hookName] = handler;
+    }),
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    Object.keys(hooks).forEach((key) => delete hooks[key]);
+    _test.clearRecentMediaSendsCacheForTest();
+  });
+
+  it("registers expected hooks", () => {
+    register(api as any);
+    expect(api.on).toHaveBeenCalledWith("before_tool_call", expect.any(Function));
+    expect(api.on).toHaveBeenCalledWith("before_agent_start", expect.any(Function));
+    expect(api.on).toHaveBeenCalledWith("message_sending", expect.any(Function));
+  });
+
+  it("maps message tool target -> to via before_tool_call", async () => {
+    register(api as any);
+    const result = await hooks.before_tool_call(
+      {
+        toolName: "message",
+        params: {
+          action: "send",
+          channel: "telegram",
+          target: 730695341,
+        },
+      },
+      { toolName: "message" },
+    );
+    expect(result).toEqual({
+      params: {
+        action: "send",
+        channel: "telegram",
+        target: 730695341,
+        to: "730695341",
+      },
+    });
+  });
+
+  it("injects heartbeat delivery guard context only for system-event prompts", async () => {
+    register(api as any);
+    const first = await hooks.before_agent_start({
+      prompt: "System events pending:\nCron: ✅ 已向 Telegram channel 730695341 发送提醒",
+    });
+    expect(first).toEqual(
+      expect.objectContaining({
+        prependContext: expect.stringContaining("ignore non-actionable delivery receipts"),
+      }),
+    );
+
+    const second = await hooks.before_agent_start({
+      prompt: "Regular chat prompt",
+    });
+    expect(second).toBeUndefined();
+  });
+
+  it("dedupes media URLs by mutating metadata.mediaUrls and keeps text fallback", async () => {
+    register(api as any);
+    const firstMeta = { mediaUrls: ["https://example.com/a.png?sig=1"] };
+    const first = await hooks.message_sending(
+      {
+        to: "730695341",
+        content: "",
+        metadata: firstMeta,
+      },
+      { channelId: "telegram", accountId: "default" },
+    );
+    expect(first).toBeUndefined();
+    expect(firstMeta.mediaUrls).toEqual(["https://example.com/a.png?sig=1"]);
+
+    const secondMeta = { mediaUrls: ["https://example.com/a.png?sig=2"] };
+    const second = await hooks.message_sending(
+      {
+        to: "730695341",
+        content: "补充文本",
+        metadata: secondMeta,
+      },
+      { channelId: "telegram", accountId: "default" },
+    );
+    expect(second).toBeUndefined();
+    expect(secondMeta.mediaUrls).toEqual([]);
+  });
+
+  it("cancels empty duplicate-media messages", async () => {
+    register(api as any);
+    const firstMeta = { mediaUrls: ["/tmp/dup-selfie.png"] };
+    await hooks.message_sending(
+      {
+        to: "730695341",
+        content: "",
+        metadata: firstMeta,
+      },
+      { channelId: "telegram", accountId: "default" },
+    );
+
+    const secondMeta = { mediaUrls: ["file:///tmp/dup-selfie.png"] };
+    const second = await hooks.message_sending(
+      {
+        to: "730695341",
+        content: "",
+        metadata: secondMeta,
+      },
+      { channelId: "telegram", accountId: "default" },
+    );
+    expect(second).toEqual({ cancel: true });
+    expect(secondMeta.mediaUrls).toEqual([]);
+  });
+});

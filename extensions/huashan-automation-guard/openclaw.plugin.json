@@ -1,0 +1,72 @@
+{
+  "id": "huashan-automation-guard",
+  "name": "Huashan Automation Guard",
+  "description": "Moves Huashan-specific behavior to hooks (media dedupe, heartbeat receipt noise guard, message-tool target alias).",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "dedupeMediaSends": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "ttlMs": {
+            "type": "integer",
+            "minimum": 1000
+          },
+          "maxEntries": {
+            "type": "integer",
+            "minimum": 32
+          },
+          "channels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "heartbeatDeliveryNoise": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "messageToolTargetAlias": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  },
+  "uiHints": {
+    "dedupeMediaSends.enabled": {
+      "label": "Enable Media Dedupe"
+    },
+    "dedupeMediaSends.ttlMs": {
+      "label": "Media Dedupe TTL (ms)"
+    },
+    "dedupeMediaSends.maxEntries": {
+      "label": "Media Dedupe Max Entries"
+    },
+    "dedupeMediaSends.channels": {
+      "label": "Media Dedupe Channels"
+    },
+    "heartbeatDeliveryNoise.enabled": {
+      "label": "Enable Heartbeat Receipt Guard"
+    },
+    "messageToolTargetAlias.enabled": {
+      "label": "Enable Message Target Alias"
+    }
+  }
+}
