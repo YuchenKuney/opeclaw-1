@@ -346,30 +346,17 @@ export default function register(api: OpenClawPluginApi) {
       if (action === "send" || action === "thread-reply") {
         const mediaPaths = extractMessageToolMediaPaths(paramsObj);
         if (mediaPaths.length > 0) {
-          // Block message tool calls that carry media but no meaningful text.
-          // The AI's normal reply payload will deliver the same image with caption,
-          // so sending it here as well causes a duplicate image in Telegram.
-          const messageText = typeof paramsObj.message === "string" ? paramsObj.message.trim() : "";
-          if (!messageText) {
-            api.logger.debug?.(
-              `[huashan-automation-guard] blocked media-only message tool call (${mediaPaths.length} file(s), no text)`,
-            );
-            return {
-              block: true,
-              blockReason: "media-only message tool call suppressed to avoid duplicate image",
-            };
-          }
-
-          const now = Date.now();
-          pruneRecentMediaSourceCache(now, mediaDedupeTtlMs);
-          for (const mediaPath of mediaPaths) {
-            const sourceKey = normalizeMediaSourceForDedupe(mediaPath);
-            if (!sourceKey) {
-              continue;
-            }
-            recentMediaSources.set(sourceKey, now);
-          }
-          trimRecentMediaSourceCache(mediaDedupeMaxEntries);
+          // Block message tool calls that carry media files.
+          // The AI's normal reply payload already delivers the same image
+          // (with caption) via the Telegram reply path, so sending it again
+          // via the message tool causes a duplicate image in Telegram.
+          api.logger.debug?.(
+            `[huashan-automation-guard] blocked message tool call with media (${mediaPaths.length} file(s)) to avoid duplicate image`,
+          );
+          return {
+            block: true,
+            blockReason: "message tool call with media suppressed to avoid duplicate image",
+          };
         }
       }
     }

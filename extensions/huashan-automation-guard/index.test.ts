@@ -173,11 +173,11 @@ describe("huashan-automation-guard plugin", () => {
     );
     expect(result).toEqual({
       block: true,
-      blockReason: "media-only message tool call suppressed to avoid duplicate image",
+      blockReason: "message tool call with media suppressed to avoid duplicate image",
     });
   });
 
-  it("allows message tool calls that carry both media and text", async () => {
+  it("also blocks message tool calls that carry both media and text", async () => {
     register(api as any);
 
     const result = await hooks.before_tool_call(
@@ -186,12 +186,14 @@ describe("huashan-automation-guard plugin", () => {
         params: {
           action: "send",
           filePath: "/tmp/image.png",
-          message: "这张也超甜～🧸✨",
+          message: "酷酷的黑 hoodie～🖤✨",
         },
       },
       { toolName: "message" },
     );
-    // Should NOT block — has text
-    expect(result?.block).toBeFalsy();
+    expect(result).toEqual({
+      block: true,
+      blockReason: "message tool call with media suppressed to avoid duplicate image",
+    });
   });
 });
