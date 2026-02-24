@@ -1,7 +1,7 @@
 {
   "id": "huashan-automation-guard",
   "name": "Huashan Automation Guard",
-  "description": "Moves Huashan-specific behavior to hooks (media dedupe, heartbeat receipt noise guard, message-tool target alias).",
+  "description": "Moves Huashan-specific behavior to hooks (media dedupe, heartbeat receipt noise guard, message-tool target alias, internal-draft leak guard).",
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
@@ -46,6 +46,18 @@
             "type": "boolean"
           }
         }
+      },
+      "internalMonologueLeakGuard": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "preserveMedia": {
+            "type": "boolean"
+          }
+        }
       }
     }
   },
@@ -67,6 +79,12 @@
     },
     "messageToolTargetAlias.enabled": {
       "label": "Enable Message Target Alias"
+    },
+    "internalMonologueLeakGuard.enabled": {
+      "label": "Enable Internal Draft Leak Guard"
+    },
+    "internalMonologueLeakGuard.preserveMedia": {
+      "label": "Preserve Media On Leak"
     }
   }
 }

@@ -1,5 +1,5 @@
-import type { OpenClawPluginApi } from "openclaw/plugin-sdk";
 import path from "node:path";
+import type { OpenClawPluginApi } from "openclaw/plugin-sdk";
 
 type HuashanAutomationGuardConfig = {
   dedupeMediaSends?: {
@@ -14,17 +14,38 @@ type HuashanAutomationGuardConfig = {
   messageToolTargetAlias?: {
     enabled?: boolean;
   };
+  internalMonologueLeakGuard?: {
+    enabled?: boolean;
+    preserveMedia?: boolean;
+  };
 };
 
 const DEFAULT_MEDIA_DEDUPE_TTL_MS = 2 * 60_000;
 const DEFAULT_MEDIA_DEDUPE_MAX_ENTRIES = 2048;
 const HEARTBEAT_PROMPT_SENTINEL = /\bsystem events pending:/i;
+const HEARTBEAT_OK_LITERAL = "HEARTBEAT_OK";
 const HEARTBEAT_DELIVERY_GUARD_CONTEXT = [
   "Heartbeat guard:",
   "When reading system events, ignore non-actionable delivery receipts/confirmations",
   '(for example: "已向 Telegram 发送", "收件人: Telegram", "Report sent to Telegram").',
   "Only treat actionable reminders as pending tasks.",
 ].join(" ");
+const INTERNAL_DRAFT_STRONG_PATTERNS: RegExp[] = [
+  /^\s*this is a heartbeat poll\.?/i,
+  /\bheartbeat\.md dictates checking\b/i,
+  /^\s*the user says\b/im,
+  /\bi will let the user know\b/i,
+  /^\s*i should:\s*$/im,
+];
+const INTERNAL_DRAFT_WEAK_PATTERNS: RegExp[] = [
+  /\bin my previous daily briefing\b/i,
+  /\bso wait[,!]?/i,
+  /\bquick background check\b/i,
+  /\bgateway has been running well\b/i,
+  /\bi don'?t see any urgent to-?dos?\b/i,
+  /\bthe process takes a bit of time\b/i,
+  /\b(it'?s )?actively executing now\b/i,
+];
 
 const recentMediaSends = new Map<string, number>();
 
@@ -180,11 +201,59 @@ function normalizeMessageToolParams(
   };
 }
 
+function hasNonEmptyMediaUrls(value: unknown): value is string[] {
+  if (!Array.isArray(value)) {
+    return false;
+  }
+  return value.some((entry) => typeof entry === "string" && entry.trim());
+}
+
+function looksLikeInternalDraftLeak(content: string): boolean {
+  const text = content.trim();
+  if (!text || text === HEARTBEAT_OK_LITERAL) {
+    return false;
+  }
+
+  let strongHits = 0;
+  for (const pattern of INTERNAL_DRAFT_STRONG_PATTERNS) {
+    if (pattern.test(text)) {
+      strongHits += 1;
+    }
+  }
+  if (strongHits >= 2) {
+    return true;
+  }
+  if (strongHits >= 1 && text.length >= 140) {
+    return true;
+  }
+
+  let weakHits = 0;
+  for (const pattern of INTERNAL_DRAFT_WEAK_PATTERNS) {
+    if (pattern.test(text)) {
+      weakHits += 1;
+    }
+  }
+
+  const mentionsUser = /\buser\b/i.test(text) || /用户/.test(text);
+  const hasPlanningLanguage =
+    /\b(i should|i will|let me)\b/i.test(text) || /我(应该|会|先|需要)/.test(text);
+  if (mentionsUser && hasPlanningLanguage) {
+    weakHits += 2;
+  }
+
+  if (/^\s*1\.\s+/m.test(text) && /\bi should\b/i.test(text)) {
+    weakHits += 2;
+  }
+
+  return weakHits >= 4;
+}
+
 export default function register(api: OpenClawPluginApi) {
   const pluginConfig = (api.pluginConfig ?? {}) as HuashanAutomationGuardConfig;
   const mediaDedupeConfig = pluginConfig.dedupeMediaSends ?? {};
   const heartbeatGuardConfig = pluginConfig.heartbeatDeliveryNoise ?? {};
   const messageTargetAliasConfig = pluginConfig.messageToolTargetAlias ?? {};
+  const internalMonologueGuardConfig = pluginConfig.internalMonologueLeakGuard ?? {};
 
   const mediaDedupeEnabled = resolveEnabled(mediaDedupeConfig.enabled, true);
   const mediaDedupeTtlMs = resolveBoundedInt(
@@ -202,6 +271,11 @@ export default function register(api: OpenClawPluginApi) {
   const mediaDedupeChannels = resolveChannelAllowlist(mediaDedupeConfig.channels);
   const heartbeatGuardEnabled = resolveEnabled(heartbeatGuardConfig.enabled, true);
   const messageTargetAliasEnabled = resolveEnabled(messageTargetAliasConfig.enabled, true);
+  const internalMonologueGuardEnabled = resolveEnabled(internalMonologueGuardConfig.enabled, true);
+  const internalMonologuePreserveMedia = resolveEnabled(
+    internalMonologueGuardConfig.preserveMedia,
+    true,
+  );
 
   api.on("before_tool_call", (event) => {
     if (!messageTargetAliasEnabled || event.toolName !== "message") {
@@ -225,72 +299,82 @@ export default function register(api: OpenClawPluginApi) {
   });
 
   api.on("message_sending", (event, ctx) => {
-    if (!mediaDedupeEnabled) {
-      return;
-    }
     const channelId = (ctx.channelId || "").trim().toLowerCase();
-    if (!channelId) {
-      return;
-    }
-    if (mediaDedupeChannels && !mediaDedupeChannels.has(channelId)) {
-      return;
-    }
-
     const metadata = asObject(event.metadata);
     const mediaUrls = metadata?.mediaUrls;
-    if (!Array.isArray(mediaUrls) || mediaUrls.length === 0) {
-      return;
-    }
+    let contentOverride: string | undefined;
 
-    const now = Date.now();
-    pruneRecentMediaCache(now, mediaDedupeTtlMs);
-
-    const accountIdRaw =
-      typeof ctx.accountId === "string"
-        ? ctx.accountId
-        : typeof metadata?.accountId === "string"
-          ? metadata.accountId
-          : "";
-    const accountId = accountIdRaw.trim();
-
-    const deduped: string[] = [];
-    let skipped = 0;
-
-    for (const raw of mediaUrls) {
-      if (typeof raw !== "string" || !raw.trim()) {
-        continue;
+    if (internalMonologueGuardEnabled && looksLikeInternalDraftLeak(event.content || "")) {
+      const hasMedia = hasNonEmptyMediaUrls(mediaUrls);
+      api.logger.warn?.(
+        `[huashan-automation-guard] blocked likely internal draft text for ${channelId || "unknown"}:${event.to}`,
+      );
+      if (!hasMedia || !internalMonologuePreserveMedia) {
+        return { cancel: true };
       }
-      const key = buildMediaDedupeKey({
-        channelId,
-        accountId,
-        to: event.to || "",
-        mediaUrl: raw,
-      });
-      const previous = recentMediaSends.get(key);
-      if (typeof previous === "number" && now - previous <= mediaDedupeTtlMs) {
-        skipped += 1;
-        continue;
+      contentOverride = "";
+    }
+
+    if (
+      mediaDedupeEnabled &&
+      channelId &&
+      (!mediaDedupeChannels || mediaDedupeChannels.has(channelId)) &&
+      Array.isArray(mediaUrls) &&
+      mediaUrls.length > 0
+    ) {
+      const now = Date.now();
+      pruneRecentMediaCache(now, mediaDedupeTtlMs);
+
+      const accountIdRaw =
+        typeof ctx.accountId === "string"
+          ? ctx.accountId
+          : typeof metadata?.accountId === "string"
+            ? metadata.accountId
+            : "";
+      const accountId = accountIdRaw.trim();
+
+      const deduped: string[] = [];
+      let skipped = 0;
+
+      for (const raw of mediaUrls) {
+        if (typeof raw !== "string" || !raw.trim()) {
+          continue;
+        }
+        const key = buildMediaDedupeKey({
+          channelId,
+          accountId,
+          to: event.to || "",
+          mediaUrl: raw,
+        });
+        const previous = recentMediaSends.get(key);
+        if (typeof previous === "number" && now - previous <= mediaDedupeTtlMs) {
+          skipped += 1;
+          continue;
+        }
+        recentMediaSends.set(key, now);
+        deduped.push(raw);
       }
-      recentMediaSends.set(key, now);
-      deduped.push(raw);
-    }
-    trimRecentMediaCache(mediaDedupeMaxEntries);
+      trimRecentMediaCache(mediaDedupeMaxEntries);
 
-    if (skipped === 0) {
-      return;
+      if (skipped > 0) {
+        mediaUrls.length = 0;
+        for (const url of deduped) {
+          mediaUrls.push(url);
+        }
+
+        const effectiveContent = (contentOverride ?? event.content ?? "").trim();
+        if (deduped.length === 0 && !effectiveContent) {
+          return { cancel: true };
+        }
+        api.logger.debug?.(
+          `[huashan-automation-guard] deduped ${skipped} media send(s) for ${channelId}:${event.to}`,
+        );
+      }
     }
 
-    mediaUrls.length = 0;
-    for (const url of deduped) {
-      mediaUrls.push(url);
+    if (contentOverride !== undefined) {
+      return { content: contentOverride };
     }
-
-    if (deduped.length === 0 && !(event.content || "").trim()) {
-      return { cancel: true };
-    }
-    api.logger.debug?.(
-      `[huashan-automation-guard] deduped ${skipped} media send(s) for ${channelId}:${event.to}`,
-    );
   });
 }
 
@@ -299,4 +383,5 @@ export const _test = {
     recentMediaSends.clear();
   },
   normalizeMediaSourceForDedupe,
+  looksLikeInternalDraftLeak,
 };

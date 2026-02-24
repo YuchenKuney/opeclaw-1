@@ -67,6 +67,45 @@ describe("huashan-automation-guard plugin", () => {
     expect(second).toBeUndefined();
   });
 
+  it("cancels leaked internal-draft text with no media", async () => {
+    register(api as any);
+    const result = await hooks.message_sending(
+      {
+        to: "730695341",
+        content: [
+          "This is a heartbeat poll.",
+          "HEARTBEAT.md dictates checking:",
+          "",
+          "I will let the user know that I've started the organization process on the NAS.",
+        ].join("\n"),
+        metadata: {},
+      },
+      { channelId: "telegram", accountId: "default" },
+    );
+    expect(result).toEqual({ cancel: true });
+  });
+
+  it("removes leaked internal-draft text but preserves media sends", async () => {
+    register(api as any);
+    const metadata = { mediaUrls: ["https://example.com/screenshot.png"] };
+    const result = await hooks.message_sending(
+      {
+        to: "730695341",
+        content: [
+          "The user says they are going to Gulangyu today.",
+          "",
+          "I should:",
+          "1. React enthusiastically!",
+          "2. Check Xiamen weather.",
+        ].join("\n"),
+        metadata,
+      },
+      { channelId: "telegram", accountId: "default" },
+    );
+    expect(result).toEqual({ content: "" });
+    expect(metadata.mediaUrls).toEqual(["https://example.com/screenshot.png"]);
+  });
+
   it("dedupes media URLs by mutating metadata.mediaUrls and keeps text fallback", async () => {
     register(api as any);
     const firstMeta = { mediaUrls: ["https://example.com/a.png?sig=1"] };
