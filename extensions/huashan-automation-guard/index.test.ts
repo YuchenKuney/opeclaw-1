@@ -157,4 +157,41 @@ describe("huashan-automation-guard plugin", () => {
     expect(second).toEqual({ cancel: true });
     expect(secondMeta.mediaUrls).toEqual([]);
   });
+
+  it("blocks media-only message tool calls to prevent duplicate image sends", async () => {
+    register(api as any);
+
+    const result = await hooks.before_tool_call(
+      {
+        toolName: "message",
+        params: {
+          action: "send",
+          filePath: "/tmp/dup-from-tool.png",
+        },
+      },
+      { toolName: "message" },
+    );
+    expect(result).toEqual({
+      block: true,
+      blockReason: "media-only message tool call suppressed to avoid duplicate image",
+    });
+  });
+
+  it("allows message tool calls that carry both media and text", async () => {
+    register(api as any);
+
+    const result = await hooks.before_tool_call(
+      {
+        toolName: "message",
+        params: {
+          action: "send",
+          filePath: "/tmp/image.png",
+          message: "这张也超甜～🧸✨",
+        },
+      },
+      { toolName: "message" },
+    );
+    // Should NOT block — has text
+    expect(result?.block).toBeFalsy();
+  });
 });

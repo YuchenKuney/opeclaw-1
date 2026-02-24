@@ -48,6 +48,7 @@ const INTERNAL_DRAFT_WEAK_PATTERNS: RegExp[] = [
 ];
 
 const recentMediaSends = new Map<string, number>();
+const recentMediaSources = new Map<string, number>();
 
 function asObject(value: unknown): Record<string, unknown> | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
@@ -152,12 +153,33 @@ function buildMediaDedupeKey(params: {
   to: string;
   mediaUrl: string;
 }): string {
+  const normalizedTo = normalizeDedupeTarget(params.channelId, params.to);
   return [
     params.channelId.trim().toLowerCase(),
     params.accountId?.trim() ?? "",
-    params.to.trim(),
+    normalizedTo,
     normalizeMediaSourceForDedupe(params.mediaUrl),
   ].join("\u0000");
+}
+
+function normalizeDedupeTarget(channelIdRaw: string, toRaw: string): string {
+  const channelId = channelIdRaw.trim().toLowerCase();
+  const to = toRaw.trim();
+  if (!to) {
+    return "";
+  }
+
+  // Telegram targets may come as "730695341", "telegram:730695341",
+  // or with extra decorations; normalize to the numeric chat id if present.
+  if (channelId === "telegram") {
+    const m = to.match(/-?\d{5,}/);
+    if (m) {
+      return m[0];
+    }
+    return to.toLowerCase().replace(/^telegram:/, "");
+  }
+
+  return to;
 }
 
 function pruneRecentMediaCache(now: number, ttlMs: number): void {
@@ -176,6 +198,44 @@ function trimRecentMediaCache(maxEntries: number): void {
     }
     recentMediaSends.delete(oldest);
   }
+}
+
+function pruneRecentMediaSourceCache(now: number, ttlMs: number): void {
+  for (const [key, ts] of recentMediaSources) {
+    if (now - ts > ttlMs) {
+      recentMediaSources.delete(key);
+    }
+  }
+}
+
+function trimRecentMediaSourceCache(maxEntries: number): void {
+  while (recentMediaSources.size > maxEntries) {
+    const oldest = recentMediaSources.keys().next().value;
+    if (!oldest) {
+      return;
+    }
+    recentMediaSources.delete(oldest);
+  }
+}
+
+function extractMessageToolMediaPaths(params: Record<string, unknown>): string[] {
+  const values: string[] = [];
+
+  const filePath = params.filePath;
+  if (typeof filePath === "string" && filePath.trim()) {
+    values.push(filePath);
+  }
+
+  const filePaths = params.filePaths;
+  if (Array.isArray(filePaths)) {
+    for (const entry of filePaths) {
+      if (typeof entry === "string" && entry.trim()) {
+        values.push(entry);
+      }
+    }
+  }
+
+  return values;
 }
 
 function normalizeMessageToolParams(
@@ -278,10 +338,49 @@ export default function register(api: OpenClawPluginApi) {
   );
 
   api.on("before_tool_call", (event) => {
+    const paramsObj = asObject(event.params);
+
+    if (mediaDedupeEnabled && event.toolName === "message" && paramsObj) {
+      const action =
+        typeof paramsObj.action === "string" ? paramsObj.action.trim().toLowerCase() : "";
+      if (action === "send" || action === "thread-reply") {
+        const mediaPaths = extractMessageToolMediaPaths(paramsObj);
+        if (mediaPaths.length > 0) {
+          // Block message tool calls that carry media but no meaningful text.
+          // The AI's normal reply payload will deliver the same image with caption,
+          // so sending it here as well causes a duplicate image in Telegram.
+          const messageText = typeof paramsObj.message === "string" ? paramsObj.message.trim() : "";
+          if (!messageText) {
+            api.logger.debug?.(
+              `[huashan-automation-guard] blocked media-only message tool call (${mediaPaths.length} file(s), no text)`,
+            );
+            return {
+              block: true,
+              blockReason: "media-only message tool call suppressed to avoid duplicate image",
+            };
+          }
+
+          const now = Date.now();
+          pruneRecentMediaSourceCache(now, mediaDedupeTtlMs);
+          for (const mediaPath of mediaPaths) {
+            const sourceKey = normalizeMediaSourceForDedupe(mediaPath);
+            if (!sourceKey) {
+              continue;
+            }
+            recentMediaSources.set(sourceKey, now);
+          }
+          trimRecentMediaSourceCache(mediaDedupeMaxEntries);
+        }
+      }
+    }
+
     if (!messageTargetAliasEnabled || event.toolName !== "message") {
       return;
     }
-    const normalized = normalizeMessageToolParams(event.params);
+    if (!paramsObj) {
+      return;
+    }
+    const normalized = normalizeMessageToolParams(paramsObj);
     if (!normalized) {
       return;
     }
@@ -340,6 +439,17 @@ export default function register(api: OpenClawPluginApi) {
         if (typeof raw !== "string" || !raw.trim()) {
           continue;
         }
+
+        const sourceKey = normalizeMediaSourceForDedupe(raw);
+        const sourcePrevious =
+          sourceKey && recentMediaSources.has(sourceKey)
+            ? recentMediaSources.get(sourceKey)
+            : undefined;
+        if (typeof sourcePrevious === "number" && now - sourcePrevious <= mediaDedupeTtlMs) {
+          skipped += 1;
+          continue;
+        }
+
         const key = buildMediaDedupeKey({
           channelId,
           accountId,
@@ -352,9 +462,13 @@ export default function register(api: OpenClawPluginApi) {
           continue;
         }
         recentMediaSends.set(key, now);
+        if (sourceKey) {
+          recentMediaSources.set(sourceKey, now);
+        }
         deduped.push(raw);
       }
       trimRecentMediaCache(mediaDedupeMaxEntries);
+      trimRecentMediaSourceCache(mediaDedupeMaxEntries);
 
       if (skipped > 0) {
         mediaUrls.length = 0;
@@ -381,6 +495,7 @@ export default function register(api: OpenClawPluginApi) {
 export const _test = {
   clearRecentMediaSendsCacheForTest() {
     recentMediaSends.clear();
+    recentMediaSources.clear();
   },
   normalizeMediaSourceForDedupe,
   looksLikeInternalDraftLeak,
