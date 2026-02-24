@@ -355,7 +355,7 @@ export default function register(api: OpenClawPluginApi) {
           );
           return {
             block: true,
-            blockReason: "message tool call with media suppressed to avoid duplicate image",
+            blockReason: "OK — image already delivered via reply. No additional send needed.",
           };
         }
       }
