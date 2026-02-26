@@ -400,6 +400,10 @@ export default function register(api: OpenClawPluginApi) {
     const mediaUrls = metadata?.mediaUrls;
     let contentOverride: string | undefined;
 
+    api.logger.warn?.(
+      `[huashan-automation-guard] message_sending hook triggered: channel=${channelId} content=${(event.content || "").slice(0, 60)}`,
+    );
+
     // Guard: suppress tool error status messages leaked to the user
     if (toolErrorLeakGuardEnabled) {
       const text = (event.content || "").trim();
