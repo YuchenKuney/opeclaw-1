@@ -18,6 +18,9 @@ type HuashanAutomationGuardConfig = {
     enabled?: boolean;
     preserveMedia?: boolean;
   };
+  toolErrorLeakGuard?: {
+    enabled?: boolean;
+  };
 };
 
 const DEFAULT_MEDIA_DEDUPE_TTL_MS = 2 * 60_000;
@@ -45,6 +48,11 @@ const INTERNAL_DRAFT_WEAK_PATTERNS: RegExp[] = [
   /\bi don'?t see any urgent to-?dos?\b/i,
   /\bthe process takes a bit of time\b/i,
   /\b(it'?s )?actively executing now\b/i,
+];
+const TOOL_ERROR_LEAK_PATTERNS: RegExp[] = [
+  /^\s*⚠️\s*✉️\s*Message failed\s*$/,
+  /^\s*⚠️.*(?:failed|error|失败)\s*$/i,
+  /^\s*(?:Message|消息)\s*(?:send|delivery|发送)?\s*failed\.?\s*$/i,
 ];
 
 const recentMediaSends = new Map<string, number>();
@@ -336,6 +344,8 @@ export default function register(api: OpenClawPluginApi) {
     internalMonologueGuardConfig.preserveMedia,
     true,
   );
+  const toolErrorLeakGuardConfig = pluginConfig.toolErrorLeakGuard ?? {};
+  const toolErrorLeakGuardEnabled = resolveEnabled(toolErrorLeakGuardConfig.enabled, true);
 
   api.on("before_tool_call", (event) => {
     const paramsObj = asObject(event.params);
@@ -389,6 +399,22 @@ export default function register(api: OpenClawPluginApi) {
     const metadata = asObject(event.metadata);
     const mediaUrls = metadata?.mediaUrls;
     let contentOverride: string | undefined;
+
+    // Guard: suppress tool error status messages leaked to the user
+    if (toolErrorLeakGuardEnabled) {
+      const text = (event.content || "").trim();
+      const hasMedia = hasNonEmptyMediaUrls(mediaUrls);
+      if (text && !hasMedia) {
+        for (const pattern of TOOL_ERROR_LEAK_PATTERNS) {
+          if (pattern.test(text)) {
+            api.logger.warn?.(
+              `[huashan-automation-guard] suppressed tool error leak for ${channelId || "unknown"}:${event.to}: ${text.slice(0, 80)}`,
+            );
+            return { cancel: true };
+          }
+        }
+      }
+    }
 
     if (internalMonologueGuardEnabled && looksLikeInternalDraftLeak(event.content || "")) {
       const hasMedia = hasNonEmptyMediaUrls(mediaUrls);
