@@ -1,6 +1,6 @@
 ---
 name: nano-banana-pro
-description: Generate or edit images via Gemini 3 Pro Image (Nano Banana Pro).
+description: Generate or edit images via Gemini 3.1 Flash Image (Nano Banana Pro 2).
 homepage: https://ai.google.dev/
 metadata:
   {
@@ -23,7 +23,7 @@ metadata:
   }
 ---
 
-# Nano Banana Pro (Gemini 3 Pro Image)
+# Nano Banana Pro 2 (Gemini 3.1 Flash Image)
 
 Use the bundled script to generate or edit images.
 
@@ -52,7 +52,7 @@ API key
 
 Notes
 
-- Resolutions: `1K` (default), `2K`, `4K`.
+- Resolutions: `0.5K`, `1K` (default), `2K`. `4K` input is accepted for compatibility and mapped to `2K`.
 - Use timestamps in filenames: `yyyy-mm-dd-hh-mm-ss-name.png`.
 - The script prints a `MEDIA:` line for OpenClaw to auto-attach on supported chat providers.
 - Do not read the image back; report the saved path only.

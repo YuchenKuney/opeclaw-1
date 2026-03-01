@@ -7,10 +7,10 @@
 # ]
 # ///
 """
-Generate images using Google's Nano Banana Pro (Gemini 3 Pro Image) API.
+Generate images using Google's Nano Banana Pro 2 (Gemini 3.1 Flash Image) API.
 
 Usage:
-    uv run generate_image.py --prompt "your image description" --filename "output.png" [--resolution 1K|2K|4K] [--api-key KEY]
+    uv run generate_image.py --prompt "your image description" --filename "output.png" [--resolution 0.5K|1K|2K|4K] [--api-key KEY]
 
 Multi-image editing (up to 14 images):
     uv run generate_image.py --prompt "combine these images" --filename "output.png" -i img1.png -i img2.png -i img3.png
@@ -28,10 +28,22 @@ def get_api_key(provided_key: str | None) -> str | None:
         return provided_key
     return os.environ.get("GEMINI_API_KEY")
 
+def resolve_output_path(filename: str) -> Path:
+    """
+    OpenClaw Telegram/Discord outbound media attaches only allow local files under a small
+    set of safe roots (e.g. ~/.openclaw/media, /tmp). Skill baseDirs are *not* allowed by
+    default, so saving next to this script makes the file un-sendable.
+    """
+    p = Path(filename)
+    if p.is_absolute():
+        return p
+    # Keep it simple and safe: drop any relative directories and only keep the basename.
+    return Path.home() / ".openclaw" / "media" / p.name
+
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Generate images using Nano Banana Pro (Gemini 3 Pro Image)"
+        description="Generate images using Nano Banana Pro 2 (Gemini 3.1 Flash Image)"
     )
     parser.add_argument(
         "--prompt", "-p",
@@ -52,9 +64,9 @@ def main():
     )
     parser.add_argument(
         "--resolution", "-r",
-        choices=["1K", "2K", "4K"],
+        choices=["0.5K", "1K", "2K", "4K"],
         default="1K",
-        help="Output resolution: 1K (default), 2K, or 4K"
+        help="Output resolution: 0.5K, 1K (default), 2K, or 4K (mapped to 2K for Nano Banana 2)"
     )
     parser.add_argument(
         "--api-key", "-k",
@@ -81,12 +93,15 @@ def main():
     client = genai.Client(api_key=api_key)
 
     # Set up output path
-    output_path = Path(args.filename)
+    output_path = resolve_output_path(args.filename)
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     # Load input images if provided (up to 14 supported by Nano Banana Pro)
     input_images = []
     output_resolution = args.resolution
+    if output_resolution == "4K":
+        output_resolution = "2K"
+        print("Warning: Nano Banana 2 supports up to 2K. Mapping requested 4K to 2K.")
     if args.input_images:
         if len(args.input_images) > 14:
             print(f"Error: Too many input images ({len(args.input_images)}). Maximum is 14.", file=sys.stderr)
@@ -95,13 +110,12 @@ def main():
         max_input_dim = 0
         for img_path in args.input_images:
             try:
-                with PILImage.open(img_path) as img:
-                    copied = img.copy()
-                    width, height = copied.size
-                input_images.append(copied)
+                img = PILImage.open(img_path)
+                input_images.append(img)
                 print(f"Loaded input image: {img_path}")
 
                 # Track largest dimension for auto-resolution
+                width, height = img.size
                 max_input_dim = max(max_input_dim, width, height)
             except Exception as e:
                 print(f"Error loading input image '{img_path}': {e}", file=sys.stderr)
@@ -109,9 +123,7 @@ def main():
 
         # Auto-detect resolution from largest input if not explicitly set
         if args.resolution == "1K" and max_input_dim > 0:  # Default value
-            if max_input_dim >= 3000:
-                output_resolution = "4K"
-            elif max_input_dim >= 1500:
+            if max_input_dim >= 1500:
                 output_resolution = "2K"
             else:
                 output_resolution = "1K"
@@ -128,7 +140,7 @@ def main():
 
     try:
         response = client.models.generate_content(
-            model="gemini-3-pro-image-preview",
+            model="gemini-3.1-flash-image-preview",
             contents=contents,
             config=types.GenerateContentConfig(
                 response_modalities=["TEXT", "IMAGE"],
