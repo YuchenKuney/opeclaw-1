@@ -543,16 +543,17 @@ export async function preflightDiscordMessage(
 
   const wasMentioned =
     !isDirectMessage &&
-    matchesMentionWithExplicit({
-      text: baseText,
-      mentionRegexes,
-      explicit: {
-        hasAnyMention,
-        isExplicitlyMentioned: explicitlyMentioned,
-        canResolveExplicit: Boolean(botId),
-      },
-      transcript: preflightTranscript,
-    });
+    (Boolean(message.mentionedEveryone) ||
+      matchesMentionWithExplicit({
+        text: baseText,
+        mentionRegexes,
+        explicit: {
+          hasAnyMention,
+          isExplicitlyMentioned: explicitlyMentioned,
+          canResolveExplicit: Boolean(botId),
+        },
+        transcript: preflightTranscript,
+      }));
   const implicitMention = Boolean(
     !isDirectMessage &&
     botId &&

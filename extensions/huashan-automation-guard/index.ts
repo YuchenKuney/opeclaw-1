@@ -34,6 +34,7 @@ const HEARTBEAT_DELIVERY_GUARD_CONTEXT = [
   "Only treat actionable reminders as pending tasks.",
 ].join(" ");
 const INTERNAL_DRAFT_STRONG_PATTERNS: RegExp[] = [
+  /^\s*think(?:\b|[:：]|\s*$)/i,
   /^\s*this is a heartbeat poll\.?/i,
   /\bheartbeat\.md dictates checking\b/i,
   /^\s*the user says\b/im,
@@ -280,6 +281,10 @@ function looksLikeInternalDraftLeak(content: string): boolean {
   const text = content.trim();
   if (!text || text === HEARTBEAT_OK_LITERAL) {
     return false;
+  }
+  // Common leaked scratchpad prefix from some agent runtimes.
+  if (/^\s*think(?:\b|[:：]|\s*$)/i.test(text)) {
+    return true;
   }
 
   let strongHits = 0;
