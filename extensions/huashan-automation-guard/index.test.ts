@@ -18,6 +18,7 @@ describe("huashan-automation-guard plugin", () => {
     vi.clearAllMocks();
     Object.keys(hooks).forEach((key) => delete hooks[key]);
     _test.clearRecentMediaSendsCacheForTest();
+    api.pluginConfig = {};
   });
 
   it("registers expected hooks", () => {
@@ -46,6 +47,60 @@ describe("huashan-automation-guard plugin", () => {
         channel: "telegram",
         target: 730695341,
         to: "730695341",
+      },
+    });
+  });
+
+  it("keeps original channel and only fills `to` from `target`", async () => {
+    api.pluginConfig = {
+      messageToolTargetAlias: {
+        enabled: true,
+      },
+    };
+    register(api as any);
+    const result = await hooks.before_tool_call(
+      {
+        toolName: "message",
+        params: {
+          action: "send",
+          channel: "Telegram",
+          target: "730695341",
+          message: "hello",
+        },
+      },
+      { toolName: "message" },
+    );
+    expect(result).toEqual({
+      params: {
+        action: "send",
+        channel: "Telegram",
+        target: "730695341",
+        to: "730695341",
+        message: "hello",
+      },
+    });
+  });
+
+  it("does not infer channel when only legacy target is provided", async () => {
+    api.pluginConfig = { messageToolTargetAlias: { enabled: true } };
+    register(api as any);
+    const result = await hooks.before_tool_call(
+      {
+        toolName: "message",
+        params: {
+          action: "send",
+          target: "730695341",
+          message: "legacy target",
+        },
+      },
+      { toolName: "message" },
+    );
+    expect(result).toEqual({
+      params: {
+        action: "send",
+        target: "730695341",
+        to: "730695341",
+        message: "legacy target",
       },
     });
   });

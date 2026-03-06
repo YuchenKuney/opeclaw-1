@@ -4,7 +4,6 @@ export type ReasoningTagTrim = "none" | "start" | "both";
 
 const QUICK_TAG_RE = /<\s*\/?\s*(?:think(?:ing)?|thought|antthinking|final)\b/i;
 const FINAL_TAG_RE = /<\s*\/?\s*final\b[^<>]*>/gi;
-const COMPLETE_FINAL_BLOCK_RE = /<\s*final\b[^<>]*>\s*([\s\S]*?)\s*<\s*\/\s*final\s*>/gi;
 const THINKING_TAG_RE = /<\s*(\/?)\s*(?:think(?:ing)?|thought|antthinking)\b[^<>]*>/gi;
 
 function applyTrim(value: string, mode: ReasoningTagTrim): string {
@@ -35,36 +34,6 @@ export function stripReasoningTagsFromText(
   const trimMode = options?.trim ?? "both";
 
   let cleaned = text;
-  if (/<\s*final\b/i.test(cleaned)) {
-    const preCodeRegions = findCodeRegions(cleaned);
-    const completeFinalMatches: Array<{ start: number; end: number; block: string }> = [];
-    for (const match of cleaned.matchAll(COMPLETE_FINAL_BLOCK_RE)) {
-      const start = match.index ?? 0;
-      if (isInsideCode(start, preCodeRegions)) {
-        continue;
-      }
-      const block = (match[1] ?? "").trim();
-      if (block) {
-        completeFinalMatches.push({
-          start,
-          end: start + match[0].length,
-          block,
-        });
-      }
-    }
-    if (completeFinalMatches.length > 0) {
-      let outside = "";
-      let cursor = 0;
-      for (const match of completeFinalMatches) {
-        outside += cleaned.slice(cursor, match.start);
-        cursor = match.end;
-      }
-      outside += cleaned.slice(cursor);
-      if (!outside.trim()) {
-        cleaned = completeFinalMatches[completeFinalMatches.length - 1]?.block ?? cleaned;
-      }
-    }
-  }
   if (FINAL_TAG_RE.test(cleaned)) {
     FINAL_TAG_RE.lastIndex = 0;
     const finalMatches: Array<{ start: number; length: number; inCode: boolean }> = [];

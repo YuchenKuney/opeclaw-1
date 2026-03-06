@@ -1,7 +1,10 @@
 /**
  * message-sanitizer plugin
  *
- * Strips standalone JSON blocks from outbound messages before delivery.
+ * Sanitizes outbound messages before delivery:
+ * - strips standalone JSON blocks
+ * - strips leaked runtime/tool artifacts (<exec>, <final>, "Actual output parsing", etc.)
+ *
  * This runs as a `message_sending` hook so it works without modifying
  * OpenClaw source code and survives upgrades.
  */
@@ -67,10 +70,65 @@ function stripJsonBlocksForUserDelivery(findings: string): string {
     .trim();
 }
 
+function stripLeakedRuntimeArtifactsForUserDelivery(content: string): string {
+  let text = content.replace(/\r\n?/g, "\n");
+
+  // If the model returned explicit <final>...</final>, prefer the last final block.
+  const finalBlocks = Array.from(text.matchAll(/<final>\s*([\s\S]*?)\s*<\/final>/gi))
+    .map((match) => (match[1] ?? "").trim())
+    .filter(Boolean);
+  if (finalBlocks.length > 0) {
+    text = finalBlocks[finalBlocks.length - 1] ?? text;
+  }
+
+  // Remove leaked pseudo-tool / control-tag blocks.
+  text = text.replace(/<exec>\s*[\s\S]*?<\/exec>/gi, "");
+  text = text.replace(/<\/?final>/gi, "");
+  text = text.replace(/<\/?thinking>/gi, "");
+
+  // Remove common leaked parser meta lines.
+  text = text.replace(/\(\s*Assuming output from execution indicates success[\s\S]*?\)\s*/gi, "");
+
+  const lines = text.split("\n");
+  const kept: string[] = [];
+  let skipQuotedDiagnosticNext = false;
+  for (const rawLine of lines) {
+    const line = rawLine ?? "";
+    const normalized = line.replace(/[*_`]/g, "").trim();
+
+    if (/^actual output parsing\s*:?\s*$/i.test(normalized)) {
+      skipQuotedDiagnosticNext = true;
+      continue;
+    }
+
+    if (skipQuotedDiagnosticNext) {
+      const trimmed = normalized.trim();
+      if (!trimmed) {
+        continue;
+      }
+      // Drop one likely quoted parser line, then resume normal processing.
+      if (
+        /^["“'`].{0,500}["”'`]$/.test(trimmed) ||
+        /\b(?:sync completed|anki not running|database up to date)\b/i.test(trimmed)
+      ) {
+        skipQuotedDiagnosticNext = false;
+        continue;
+      }
+      skipQuotedDiagnosticNext = false;
+    }
+
+    kept.push(line);
+  }
+
+  text = kept.join("\n");
+
+  return text.replace(/\n{3,}/g, "\n\n").trim();
+}
+
 function sanitizeForUserDelivery(content: string): string {
-  const stripped = stripJsonBlocksForUserDelivery(content);
-  // If stripping removed everything meaningful, fall back to original.
-  return stripped.trim() || content.trim();
+  const withoutArtifacts = stripLeakedRuntimeArtifactsForUserDelivery(content);
+  const withoutJson = stripJsonBlocksForUserDelivery(withoutArtifacts);
+  return withoutJson.trim();
 }
 
 // ── Plugin definition ──────────────────────────────────────────────────────
@@ -78,8 +136,8 @@ function sanitizeForUserDelivery(content: string): string {
 const plugin: OpenClawPluginDefinition = {
   id: "message-sanitizer",
   name: "Message Sanitizer",
-  description: "Strips standalone JSON blocks from outbound messages",
-  version: "1.0.0",
+  description: "Strips JSON and leaked runtime artifacts from outbound messages",
+  version: "1.1.0",
 
   register(api) {
     api.on("message_sending", (event) => {
@@ -88,17 +146,28 @@ const plugin: OpenClawPluginDefinition = {
         return;
       }
 
-      // Only process messages that actually contain JSON-like content.
+      const hasRuntimeArtifactIndicator =
+        /<\s*(?:exec|final|thinking)\b/i.test(content) ||
+        /\bActual output parsing\b/i.test(content) ||
+        /\bAssuming output from execution indicates success\b/i.test(content);
+
+      // Process messages that contain JSON-like content or known leak artifacts.
       const hasJsonIndicator =
         content.includes("{") || content.includes("[") || /```json/i.test(content);
-      if (!hasJsonIndicator) {
+      if (!hasJsonIndicator && !hasRuntimeArtifactIndicator) {
         return;
       }
 
       const sanitized = sanitizeForUserDelivery(content);
-      if (sanitized !== content) {
+      if (!sanitized) {
+        api.logger.warn?.(
+          "[message-sanitizer] Removed outbound message entirely after sanitization (empty result)",
+        );
+        return { cancel: true };
+      }
+      if (sanitized !== content.trim()) {
         api.logger.info?.(
-          `[message-sanitizer] Stripped JSON from outbound message (${content.length} → ${sanitized.length} chars)`,
+          `[message-sanitizer] Sanitized outbound message (${content.length} → ${sanitized.length} chars)`,
         );
         return { content: sanitized };
       }
