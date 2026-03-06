@@ -275,11 +275,7 @@ export async function runDiscordGatewayLifecycle(params: {
   };
   const shouldStopOnGatewayError = (err: unknown) => {
     const message = String(err);
-    return (
-      message.includes("Max reconnect attempts") ||
-      message.includes("Fatal Gateway error") ||
-      params.isDisallowedIntentsError(err)
-    );
+    return message.includes("Fatal Gateway error") || params.isDisallowedIntentsError(err);
   };
   try {
     if (params.execApprovalsHandler) {

@@ -7,6 +7,24 @@ import type { DiscordAccountConfig } from "../../config/types.js";
 import { danger } from "../../globals.js";
 import type { RuntimeEnv } from "../../runtime.js";
 
+const DISCORD_GATEWAY_RECONNECT_BASE_DELAY_MS = 1000;
+const DISCORD_GATEWAY_RECONNECT_STAGGER_STEP_MS = 400;
+const DISCORD_GATEWAY_RECONNECT_STAGGER_BUCKETS = 5;
+
+function resolveDiscordReconnectBaseDelay(accountId?: string): number {
+  if (!accountId) {
+    return DISCORD_GATEWAY_RECONNECT_BASE_DELAY_MS;
+  }
+  let hash = 0;
+  for (let i = 0; i < accountId.length; i += 1) {
+    hash = (hash * 33 + accountId.charCodeAt(i)) >>> 0;
+  }
+  const bucket = hash % DISCORD_GATEWAY_RECONNECT_STAGGER_BUCKETS;
+  return (
+    DISCORD_GATEWAY_RECONNECT_BASE_DELAY_MS + bucket * DISCORD_GATEWAY_RECONNECT_STAGGER_STEP_MS
+  );
+}
+
 export function resolveDiscordGatewayIntents(
   intentsConfig?: import("../../config/types.discord.js").DiscordIntentsConfig,
 ): number {
@@ -28,13 +46,17 @@ export function resolveDiscordGatewayIntents(
 }
 
 export function createDiscordGatewayPlugin(params: {
+  accountId?: string;
   discordConfig: DiscordAccountConfig;
   runtime: RuntimeEnv;
 }): GatewayPlugin {
   const intents = resolveDiscordGatewayIntents(params.discordConfig?.intents);
   const proxy = params.discordConfig?.proxy?.trim();
   const options = {
-    reconnect: { maxAttempts: 50 },
+    reconnect: {
+      maxAttempts: 50,
+      baseDelay: resolveDiscordReconnectBaseDelay(params.accountId),
+    },
     intents,
     autoInteractions: true,
   };

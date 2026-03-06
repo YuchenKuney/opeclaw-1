@@ -595,7 +595,11 @@ export async function monitorDiscordProvider(opts: MonitorDiscordOpts = {}) {
     }
 
     const clientPlugins: Plugin[] = [
-      createDiscordGatewayPlugin({ discordConfig: discordCfg, runtime }),
+      createDiscordGatewayPlugin({
+        accountId: account.accountId,
+        discordConfig: discordCfg,
+        runtime,
+      }),
     ];
     if (voiceEnabled) {
       clientPlugins.push(new VoicePlugin());
