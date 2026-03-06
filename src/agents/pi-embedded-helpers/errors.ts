@@ -297,6 +297,12 @@ function stripFinalTagsFromText(text: string): string {
   if (!text) {
     return text;
   }
+  const finalBlocks = Array.from(text.matchAll(/<\s*final\s*>\s*([\s\S]*?)\s*<\s*\/\s*final\s*>/gi))
+    .map((match) => (match[1] ?? "").trim())
+    .filter(Boolean);
+  if (finalBlocks.length > 0) {
+    return finalBlocks[finalBlocks.length - 1] ?? text;
+  }
   return text.replace(FINAL_TAG_RE, "");
 }
 

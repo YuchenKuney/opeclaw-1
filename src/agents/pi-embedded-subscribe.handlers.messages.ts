@@ -18,6 +18,8 @@ import {
   promoteThinkingTagsToBlocks,
 } from "./pi-embedded-utils.js";
 
+const COMPLETE_FINAL_BLOCK_RE = /<\s*final\s*>\s*([\s\S]*?)\s*<\s*\/\s*final\s*>/gi;
+
 const stripTrailingDirective = (text: string): string => {
   const openIndex = text.lastIndexOf("[[");
   if (openIndex < 0) {
@@ -39,6 +41,16 @@ function emitReasoningEnd(ctx: EmbeddedPiSubscribeContext) {
   }
   ctx.state.reasoningStreamOpen = false;
   void ctx.params.onReasoningEnd?.();
+}
+
+function extractLastExplicitFinalBlock(text: string): string | undefined {
+  if (!text || !/<\s*final\b/i.test(text)) {
+    return undefined;
+  }
+  const blocks = Array.from(text.matchAll(COMPLETE_FINAL_BLOCK_RE))
+    .map((match) => (match[1] ?? "").trim())
+    .filter(Boolean);
+  return blocks.at(-1);
 }
 
 export function resolveSilentReplyFallbackText(params: {
@@ -273,8 +285,10 @@ export function handleMessageEnd(
     rawThinking: extractAssistantThinking(assistantMessage),
   });
 
+  const explicitFinalBlock = extractLastExplicitFinalBlock(rawText);
+  const preferredRawText = explicitFinalBlock ?? rawText;
   const text = resolveSilentReplyFallbackText({
-    text: ctx.stripBlockTags(rawText, { thinking: false, final: false }),
+    text: ctx.stripBlockTags(preferredRawText, { thinking: false, final: false }),
     messagingToolSentTexts: ctx.state.messagingToolSentTexts,
   });
   const rawThinking =
@@ -289,7 +303,7 @@ export function handleMessageEnd(
   let hasMedia = Boolean(mediaUrls && mediaUrls.length > 0);
 
   if (!cleanedText && !hasMedia && !ctx.params.enforceFinalTag) {
-    const rawTrimmed = rawText.trim();
+    const rawTrimmed = preferredRawText.trim();
     const rawStrippedFinal = rawTrimmed.replace(/<\s*\/?\s*final\s*>/gi, "").trim();
     const rawCandidate = rawStrippedFinal || rawTrimmed;
     if (rawCandidate) {
