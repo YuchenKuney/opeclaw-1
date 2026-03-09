@@ -14,9 +14,9 @@ describe("DiscordVoiceReadyListener", () => {
       autoJoin,
     } as unknown as ConstructorParameters<typeof DiscordVoiceReadyListener>[0]);
 
-    const result = listener.handle();
+    const result = listener.handle({} as never, {} as never);
 
-    expect(result).toBeUndefined();
+    await expect(result).resolves.toBeUndefined();
     expect(autoJoin).toHaveBeenCalledTimes(1);
 
     resolveJoin?.();

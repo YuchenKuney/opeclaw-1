@@ -892,7 +892,7 @@ export class DiscordVoiceReadyListener extends ReadyListener {
     super();
   }
 
-  handle() {
+  async handle(_data: unknown, _client: Client): Promise<void> {
     void this.manager
       .autoJoin()
       .catch((err) => logger.warn(`discord voice: autoJoin failed: ${formatErrorMessage(err)}`));
