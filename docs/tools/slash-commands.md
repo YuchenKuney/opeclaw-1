@@ -95,6 +95,8 @@ Text + native (when enabled):
   - Discord: native command is `/voice` (Discord reserves `/tts`); text `/tts` still works.
 - `/stop`
 - `/restart`
+- `/cherry-recover` (owner-only; cold-restart the Cherry realtime voice sidecar on the gateway host)
+- `/buddy-recover` (owner-only; cold-restart the Buddy realtime voice sidecar on the gateway host)
 - `/dock-telegram` (alias: `/dock_telegram`) (switch replies to Telegram)
 - `/dock-discord` (alias: `/dock_discord`) (switch replies to Discord)
 - `/dock-slack` (alias: `/dock_slack`) (switch replies to Slack)
@@ -125,6 +127,8 @@ Notes:
 - `/allowlist add|remove` requires `commands.config=true` and honors channel `configWrites`.
 - `/usage` controls the per-response usage footer; `/usage cost` prints a local cost summary from OpenClaw session logs.
 - `/restart` is enabled by default; set `commands.restart: false` to disable it.
+- `/cherry-recover` and `/buddy-recover` target standalone macOS LaunchAgent voice sidecars, not the main Gateway daemon.
+- They use `launchctl kickstart -k`, so this is a full sidecar cold restart, not just a Discord reconnect.
 - Discord-only native command: `/vc join|leave|status` controls voice channels (requires `channels.discord.voice` and native commands; not available as text).
 - Discord thread-binding commands (`/focus`, `/unfocus`, `/agents`, `/session idle`, `/session max-age`) require effective thread bindings to be enabled (`session.threadBindings.enabled` and/or `channels.discord.threadBindings.enabled`).
 - ACP command reference and runtime behavior: [ACP Agents](/tools/acp-agents).

@@ -105,6 +105,12 @@ vi.mock("../../gateway/call.js", () => ({
   callGateway: (opts: unknown) => callGatewayMock(opts),
 }));
 
+const recoverVoiceSidecarMock = vi.hoisted(() => vi.fn());
+vi.mock("../../infra/voice-sidecar-control.js", () => ({
+  recoverVoiceSidecar: (sidecar: unknown, options?: unknown) =>
+    recoverVoiceSidecarMock(sidecar, options),
+}));
+
 type ResetAcpSessionInPlaceResult = { ok: true } | { ok: false; skipped?: boolean; error?: string };
 
 const resetAcpSessionInPlaceMock = vi.hoisted(() =>
@@ -161,6 +167,7 @@ function buildParams(commandBody: string, cfg: OpenClawConfig, ctxOverrides?: Pa
 beforeEach(() => {
   resetAcpSessionInPlaceMock.mockReset();
   resetAcpSessionInPlaceMock.mockResolvedValue({ ok: false, skipped: true } as const);
+  recoverVoiceSidecarMock.mockReset();
 });
 
 describe("handleCommands gating", () => {
@@ -664,6 +671,66 @@ describe("handleCommands bash alias", () => {
       expect(result.shouldContinue).toBe(false);
       expect(result.reply?.text).toContain("No active bash job");
     }
+  });
+});
+
+describe("handleCommands voice sidecar recovery", () => {
+  it("runs /cherry-recover for the owner and returns a concise readiness summary", async () => {
+    recoverVoiceSidecarMock.mockResolvedValueOnce({
+      ok: true,
+      sidecar: "cherry",
+      displayName: "Cherry",
+      detail: "Cherry voice sidecar cold-restarted and is ready.",
+      logTail: [
+        "Started at: 2026-03-09T04:02:24.126Z",
+        "[discord-io] Logged in as Cherry#4991",
+        "[discord-io] Voice connection ready",
+        "[orchestrator] Ready! Waiting for voice input...",
+      ],
+    });
+
+    const cfg = {
+      commands: { text: true },
+      channels: { discord: { allowFrom: ["owner"] } },
+    } as OpenClawConfig;
+    const params = buildParams("/cherry-recover", cfg, {
+      Provider: "discord",
+      Surface: "discord",
+      SenderId: "owner",
+    });
+    params.command.senderIsOwner = true;
+    params.command.isAuthorizedSender = true;
+
+    const result = await handleCommands(params);
+
+    expect(result.shouldContinue).toBe(false);
+    expect(recoverVoiceSidecarMock).toHaveBeenCalledWith("cherry", undefined);
+    expect(result.reply?.text).toContain("Cherry voice recovered");
+    expect(result.reply?.text).toContain("Started: 2026-03-09T04:02:24.126Z");
+    expect(result.reply?.text).toContain("Login: Logged in as Cherry#4991");
+    expect(result.reply?.text).toContain("Voice: ready");
+    expect(result.reply?.text).toContain("Status: waiting for input");
+    expect(result.reply?.text).not.toContain("Recent log:");
+  });
+
+  it("blocks /buddy-recover for non-owner senders", async () => {
+    const cfg = {
+      commands: { text: true },
+      channels: { discord: { allowFrom: ["helper"] } },
+    } as OpenClawConfig;
+    const params = buildParams("/buddy-recover", cfg, {
+      Provider: "discord",
+      Surface: "discord",
+      SenderId: "helper",
+    });
+    params.command.senderIsOwner = false;
+    params.command.isAuthorizedSender = true;
+
+    const result = await handleCommands(params);
+
+    expect(result.shouldContinue).toBe(false);
+    expect(recoverVoiceSidecarMock).not.toHaveBeenCalled();
+    expect(result.reply?.text).toContain("owner-only");
   });
 });
 

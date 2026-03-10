@@ -39,6 +39,7 @@ import type {
   CommandHandlerResult,
   HandleCommandsParams,
 } from "./commands-types.js";
+import { handleVoiceRecoverCommand } from "./commands-voice-recover.js";
 import { routeReply } from "./route-reply.js";
 
 let HANDLERS: CommandHandler[] | null = null;
@@ -179,6 +180,7 @@ export async function handleCommands(params: HandleCommandsParams): Promise<Comm
       handleUsageCommand,
       handleSessionCommand,
       handleRestartCommand,
+      handleVoiceRecoverCommand,
       handleTtsCommands,
       handleHelpCommand,
       handleCommandsListCommand,

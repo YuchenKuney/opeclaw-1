@@ -503,6 +503,20 @@ function buildChatCommands(): ChatCommandDefinition[] {
       category: "tools",
     }),
     defineChatCommand({
+      key: "cherry-recover",
+      nativeName: "cherry-recover",
+      description: "Restart Cherry voice sidecar.",
+      textAlias: "/cherry-recover",
+      category: "tools",
+    }),
+    defineChatCommand({
+      key: "buddy-recover",
+      nativeName: "buddy-recover",
+      description: "Restart Buddy voice sidecar.",
+      textAlias: "/buddy-recover",
+      category: "tools",
+    }),
+    defineChatCommand({
       key: "activation",
       nativeName: "activation",
       description: "Set group activation mode.",
