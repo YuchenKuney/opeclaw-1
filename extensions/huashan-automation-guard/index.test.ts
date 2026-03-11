@@ -251,4 +251,33 @@ describe("huashan-automation-guard plugin", () => {
       blockReason: "OK — image already delivered via reply. No additional send needed.",
     });
   });
+
+  it("allows explicit media resend requests to pass through", async () => {
+    register(api as any);
+
+    const result = await hooks.before_tool_call(
+      {
+        toolName: "message",
+        params: {
+          action: "send",
+          channel: "discord",
+          target: "1478088708250009683",
+          filePath: "/tmp/image.png",
+          message: "这次我重新补发这张给你",
+        },
+      },
+      { toolName: "message" },
+    );
+
+    expect(result).toEqual({
+      params: {
+        action: "send",
+        channel: "discord",
+        target: "1478088708250009683",
+        to: "1478088708250009683",
+        filePath: "/tmp/image.png",
+        message: "这次我重新补发这张给你",
+      },
+    });
+  });
 });

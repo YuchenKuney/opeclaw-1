@@ -1,5 +1,9 @@
-import { EnvHttpProxyAgent, ProxyAgent, fetch as undiciFetch } from "undici";
+import { EnvHttpProxyAgent, ProxyAgent } from "undici";
 import { logWarn } from "../../logger.js";
+
+function buildProxiedRequest(input: RequestInfo | URL, init?: RequestInit): Request {
+  return new Request(input, init);
+}
 
 /**
  * Create a fetch function that routes requests through the given HTTP proxy.
@@ -7,13 +11,10 @@ import { logWarn } from "../../logger.js";
  */
 export function makeProxyFetch(proxyUrl: string): typeof fetch {
   const agent = new ProxyAgent(proxyUrl);
-  // undici's fetch is runtime-compatible with global fetch but the types diverge
-  // on stream/body internals. Single cast at the boundary keeps the rest type-safe.
   return ((input: RequestInfo | URL, init?: RequestInit) =>
-    undiciFetch(input as string | URL, {
-      ...(init as Record<string, unknown>),
+    fetch(buildProxiedRequest(input, init), {
       dispatcher: agent,
-    }) as unknown as Promise<Response>) as typeof fetch;
+    } as RequestInit & { dispatcher: ProxyAgent })) as typeof fetch;
 }
 
 /**
@@ -35,10 +36,9 @@ export function resolveProxyFetchFromEnv(): typeof fetch | undefined {
   try {
     const agent = new EnvHttpProxyAgent();
     return ((input: RequestInfo | URL, init?: RequestInit) =>
-      undiciFetch(input as string | URL, {
-        ...(init as Record<string, unknown>),
+      fetch(buildProxiedRequest(input, init), {
         dispatcher: agent,
-      }) as unknown as Promise<Response>) as typeof fetch;
+      } as RequestInit & { dispatcher: EnvHttpProxyAgent })) as typeof fetch;
   } catch (err) {
     logWarn(
       `Proxy env var set but agent creation failed — falling back to direct fetch: ${err instanceof Error ? err.message : String(err)}`,

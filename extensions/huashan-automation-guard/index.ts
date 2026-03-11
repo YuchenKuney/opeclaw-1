@@ -55,6 +55,13 @@ const TOOL_ERROR_LEAK_PATTERNS: RegExp[] = [
   /^\s*⚠️.*(?:failed|error|失败)\s*$/i,
   /^\s*(?:Message|消息)\s*(?:send|delivery|发送)?\s*failed\.?\s*$/i,
 ];
+const EXPLICIT_MEDIA_RESEND_PATTERNS: RegExp[] = [
+  /\b(?:resend|send again|retry upload|re-upload|upload again)\b/i,
+  /补发/,
+  /重(?:新)?发/,
+  /再发/,
+  /重传/,
+];
 
 const recentMediaSends = new Map<string, number>();
 const recentMediaSources = new Map<string, number>();
@@ -247,6 +254,23 @@ function extractMessageToolMediaPaths(params: Record<string, unknown>): string[]
   return values;
 }
 
+function looksLikeExplicitMediaResend(params: Record<string, unknown>): boolean {
+  const candidates = [params.message, params.text, params.caption];
+  for (const candidate of candidates) {
+    if (typeof candidate !== "string") {
+      continue;
+    }
+    const text = candidate.trim();
+    if (!text) {
+      continue;
+    }
+    if (EXPLICIT_MEDIA_RESEND_PATTERNS.some((pattern) => pattern.test(text))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function normalizeMessageToolParams(
   params: Record<string, unknown>,
 ): Record<string, unknown> | undefined {
@@ -361,17 +385,23 @@ export default function register(api: OpenClawPluginApi) {
       if (action === "send" || action === "thread-reply") {
         const mediaPaths = extractMessageToolMediaPaths(paramsObj);
         if (mediaPaths.length > 0) {
-          // Block message tool calls that carry media files.
-          // The AI's normal reply payload already delivers the same image
-          // (with caption) via the Telegram reply path, so sending it again
-          // via the message tool causes a duplicate image in Telegram.
-          api.logger.debug?.(
-            `[huashan-automation-guard] blocked message tool call with media (${mediaPaths.length} file(s)) to avoid duplicate image`,
-          );
-          return {
-            block: true,
-            blockReason: "OK — image already delivered via reply. No additional send needed.",
-          };
+          if (looksLikeExplicitMediaResend(paramsObj)) {
+            api.logger.debug?.(
+              `[huashan-automation-guard] allowing explicit media resend via message tool (${mediaPaths.length} file(s))`,
+            );
+          } else {
+            // Block message tool calls that carry media files.
+            // The AI's normal reply payload already delivers the same image
+            // (with caption) via the Telegram reply path, so sending it again
+            // via the message tool causes a duplicate image in Telegram.
+            api.logger.debug?.(
+              `[huashan-automation-guard] blocked message tool call with media (${mediaPaths.length} file(s)) to avoid duplicate image`,
+            );
+            return {
+              block: true,
+              blockReason: "OK — image already delivered via reply. No additional send needed.",
+            };
+          }
         }
       }
     }
