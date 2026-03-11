@@ -13,6 +13,28 @@ OUTPUT_FILE="$ROOT_DIR/src/canvas-host/a2ui/a2ui.bundle.js"
 A2UI_RENDERER_DIR="$ROOT_DIR/vendor/a2ui/renderers/lit"
 A2UI_APP_DIR="$ROOT_DIR/apps/shared/OpenClawKit/Tools/CanvasA2UI"
 
+resolve_rolldown_bin() {
+  local candidate
+
+  if command -v rolldown >/dev/null 2>&1; then
+    command -v rolldown
+    return 0
+  fi
+
+  for candidate in \
+    "$ROOT_DIR"/node_modules/.bin/rolldown \
+    "$ROOT_DIR"/node_modules/.pnpm/tsdown@*/node_modules/tsdown/node_modules/.bin/rolldown \
+    "$ROOT_DIR"/node_modules/.pnpm/rolldown-plugin-dts@*/node_modules/rolldown-plugin-dts/node_modules/.bin/rolldown \
+    "$ROOT_DIR"/node_modules/.pnpm/unrun@*/node_modules/unrun/node_modules/.bin/rolldown; do
+    if [[ -x "$candidate" ]]; then
+      printf "%s\n" "$candidate"
+      return 0
+    fi
+  done
+
+  return 1
+}
+
 # Docker builds exclude vendor/apps via .dockerignore.
 # In that environment we can keep a prebuilt bundle only if it exists.
 if [[ ! -d "$A2UI_RENDERER_DIR" || ! -d "$A2UI_APP_DIR" ]]; then
@@ -86,10 +108,13 @@ if [[ -f "$HASH_FILE" ]]; then
 fi
 
 pnpm -s exec tsc -p "$A2UI_RENDERER_DIR/tsconfig.json"
-if command -v rolldown >/dev/null 2>&1; then
-  rolldown -c "$A2UI_APP_DIR/rolldown.config.mjs"
-else
-  pnpm -s dlx rolldown -c "$A2UI_APP_DIR/rolldown.config.mjs"
+ROLLDOWN_BIN="$(resolve_rolldown_bin || true)"
+if [[ -z "$ROLLDOWN_BIN" ]]; then
+  echo "rolldown not found in PATH or local pnpm dependencies." >&2
+  echo "Run pnpm install before bundling A2UI." >&2
+  exit 1
 fi
+
+"$ROLLDOWN_BIN" -c "$A2UI_APP_DIR/rolldown.config.mjs"
 
 echo "$current_hash" > "$HASH_FILE"
