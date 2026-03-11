@@ -109,12 +109,10 @@ fi
 
 pnpm -s exec tsc -p "$A2UI_RENDERER_DIR/tsconfig.json"
 ROLLDOWN_BIN="$(resolve_rolldown_bin || true)"
-if [[ -z "$ROLLDOWN_BIN" ]]; then
-  echo "rolldown not found in PATH or local pnpm dependencies." >&2
-  echo "Run pnpm install before bundling A2UI." >&2
-  exit 1
+if [[ -n "$ROLLDOWN_BIN" ]]; then
+  "$ROLLDOWN_BIN" -c "$A2UI_APP_DIR/rolldown.config.mjs"
+else
+  pnpm -s dlx rolldown -c "$A2UI_APP_DIR/rolldown.config.mjs"
 fi
-
-"$ROLLDOWN_BIN" -c "$A2UI_APP_DIR/rolldown.config.mjs"
 
 echo "$current_hash" > "$HASH_FILE"

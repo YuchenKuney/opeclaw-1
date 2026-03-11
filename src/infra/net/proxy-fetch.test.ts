@@ -51,6 +51,7 @@ describe("makeProxyFetch", () => {
     globalFetch.mockResolvedValue({ ok: true });
 
     const proxyFetch = makeProxyFetch(proxyUrl);
+    expect(proxyAgentSpy).not.toHaveBeenCalled();
     await proxyFetch("https://api.example.com/v1/audio");
 
     const request = globalFetch.mock.calls[0]?.[0] as Request;

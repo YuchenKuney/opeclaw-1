@@ -4,10 +4,16 @@ import { makeProxyFetch } from "../infra/net/proxy-fetch.js";
 import { createDiscordRetryRunner, type RetryRunner } from "../infra/retry-policy.js";
 import type { RetryConfig } from "../infra/retry.js";
 import { logWarn } from "../logger.js";
-import { resolveDiscordAccount } from "./accounts.js";
+import { normalizeAccountId } from "../routing/session-key.js";
+import {
+  mergeDiscordAccountConfig,
+  resolveDiscordAccount,
+  type ResolvedDiscordAccount,
+} from "./accounts.js";
 import { normalizeDiscordToken } from "./token.js";
 
 export type DiscordClientOpts = {
+  cfg?: ReturnType<typeof loadConfig>;
   token?: string;
   accountId?: string;
   rest?: RequestClient;
@@ -15,11 +21,7 @@ export type DiscordClientOpts = {
   verbose?: boolean;
 };
 
-function resolveToken(params: { explicit?: string; accountId: string; fallbackToken?: string }) {
-  const explicit = normalizeDiscordToken(params.explicit, "channels.discord.token");
-  if (explicit) {
-    return explicit;
-  }
+function resolveToken(params: { accountId: string; fallbackToken?: string }) {
   const fallback = normalizeDiscordToken(params.fallbackToken, "channels.discord.token");
   if (!fallback) {
     throw new Error(
@@ -29,13 +31,41 @@ function resolveToken(params: { explicit?: string; accountId: string; fallbackTo
   return fallback;
 }
 
-type ProxyAwareRequestClient = RequestClient & {
-  abortController: AbortController | null;
-  executeRequest(request: QueuedRequest): Promise<unknown>;
+type ProxyAwareRequestClient = {
+  options: RequestClient["options"];
+  executeRequest: (request: QueuedRequest) => Promise<unknown>;
   scheduleRateLimit(routeKey: string, path: string, error: RateLimitError): void;
   updateBucketFromHeaders(routeKey: string, path: string, response: Response): void;
   waitForBucket(routeKey: string): Promise<void>;
 };
+
+type RequestClientAbortState = {
+  abortController?: AbortController | null;
+};
+
+type DiscordUploadFile = {
+  data: Blob | Buffer | ArrayBuffer | ArrayBufferView | string;
+  name: string;
+  description?: string;
+};
+
+type DiscordMultipartBody = Record<string, unknown> & {
+  attachments?: Array<{ id: number; filename: string; description?: string }>;
+  files?: DiscordUploadFile[];
+  data?: Record<string, unknown> & { files?: DiscordUploadFile[] };
+};
+
+function toBlobPart(value: DiscordUploadFile["data"]): BlobPart {
+  if (typeof value === "string" || value instanceof Blob || value instanceof ArrayBuffer) {
+    return value;
+  }
+  if (ArrayBuffer.isView(value)) {
+    const bytes = new Uint8Array(value.byteLength);
+    bytes.set(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
+    return bytes;
+  }
+  return String(value);
+}
 
 function buildDiscordQueryString(query?: QueuedRequest["query"]) {
   if (!query) {
@@ -48,6 +78,7 @@ function buildDiscordQueryString(query?: QueuedRequest["query"]) {
 
 async function executeRequestWithFetch(
   client: ProxyAwareRequestClient,
+  abortState: RequestClientAbortState,
   token: string,
   request: QueuedRequest,
   fetcher: typeof fetch,
@@ -69,7 +100,6 @@ async function executeRequestWithFetch(
     }
   }
 
-  client.abortController = new AbortController();
   const timeoutMs =
     typeof client.options.timeout === "number" && client.options.timeout > 0
       ? client.options.timeout
@@ -85,41 +115,36 @@ async function executeRequestWithFetch(
         typeof data.body.data === "object" &&
         "files" in data.body.data))
   ) {
-    const payload = data.body;
-    if (typeof payload === "string") {
-      data.body = { content: payload, attachments: [] };
-    } else {
-      data.body = { ...payload, attachments: [] };
-    }
+    const payload = data.body as DiscordMultipartBody;
+    data.body = { ...payload, attachments: [] } satisfies DiscordMultipartBody;
+    const multipartBody = data.body as DiscordMultipartBody;
     const formData = new FormData();
     const files = (() => {
-      if (typeof payload === "object" && payload !== null) {
-        if ("files" in payload) {
-          return payload.files || [];
-        }
-        if ("data" in payload && typeof payload.data === "object" && payload.data !== null) {
-          return payload.data.files || [];
-        }
+      if (Array.isArray(payload.files)) {
+        return payload.files;
       }
-      return [];
+      if (payload.data && typeof payload.data === "object" && Array.isArray(payload.data.files)) {
+        return payload.data.files;
+      }
+      return [] as DiscordUploadFile[];
     })();
 
     for (const [index, file] of files.entries()) {
       let { data: fileData } = file;
       if (!(fileData instanceof Blob)) {
-        fileData = new Blob([fileData]);
+        fileData = new Blob([toBlobPart(fileData)]);
       }
       formData.append(`files[${index}]`, fileData, file.name);
-      data.body.attachments.push({
+      multipartBody.attachments?.push({
         id: index,
         filename: file.name,
         description: file.description,
       });
     }
 
-    if (data.body != null) {
+    if (multipartBody != null) {
       const cleanedBody = {
-        ...data.body,
+        ...multipartBody,
         files: undefined,
       };
       formData.append("payload_json", JSON.stringify(cleanedBody));
@@ -133,22 +158,24 @@ async function executeRequestWithFetch(
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
   if (timeoutMs !== undefined) {
     timeoutId = setTimeout(() => {
-      client.abortController?.abort();
+      abortState.abortController?.abort();
     }, timeoutMs);
   }
 
   let response: Response;
+  abortState.abortController = new AbortController();
   try {
     response = await fetcher(url, {
       method,
       headers,
       body,
-      signal: client.abortController.signal,
+      signal: abortState.abortController.signal,
     });
   } finally {
     if (timeoutId) {
       clearTimeout(timeoutId);
     }
+    abortState.abortController = null;
   }
 
   let rawBody = "";
@@ -193,6 +220,7 @@ async function executeRequestWithFetch(
       rateLimitBody as {
         message: string;
         retry_after: number;
+        global: boolean;
       },
     );
     client.scheduleRateLimit(routeKey, path, rateLimitError);
@@ -232,9 +260,10 @@ function attachDiscordRestFetch(
   token: string,
   fetcher: typeof fetch,
 ): RequestClient {
-  const proxyAwareClient = client as ProxyAwareRequestClient;
+  const proxyAwareClient = client as unknown as ProxyAwareRequestClient;
+  const abortState = client as unknown as RequestClientAbortState;
   proxyAwareClient.executeRequest = (request) =>
-    executeRequestWithFetch(proxyAwareClient, token, request, fetcher);
+    executeRequestWithFetch(proxyAwareClient, abortState, token, request, fetcher);
   return client;
 }
 
@@ -259,22 +288,48 @@ function resolveRest(token: string, proxyUrl: string | undefined, rest?: Request
   }
 }
 
-export function createDiscordRestClient(opts: DiscordClientOpts, cfg = loadConfig()) {
-  const account = resolveDiscordAccount({ cfg, accountId: opts.accountId });
-  const token = resolveToken({
-    explicit: opts.token,
-    accountId: account.accountId,
-    fallbackToken: account.token,
-  });
+function resolveAccountWithoutToken(params: {
+  cfg: ReturnType<typeof loadConfig>;
+  accountId?: string;
+}): ResolvedDiscordAccount {
+  const accountId = normalizeAccountId(params.accountId);
+  const merged = mergeDiscordAccountConfig(params.cfg, accountId);
+  const baseEnabled = params.cfg.channels?.discord?.enabled !== false;
+  const accountEnabled = merged.enabled !== false;
+  return {
+    accountId,
+    enabled: baseEnabled && accountEnabled,
+    name: merged.name?.trim() || undefined,
+    token: "",
+    tokenSource: "none",
+    config: merged,
+  };
+}
+
+export function createDiscordRestClient(
+  opts: DiscordClientOpts,
+  cfg?: ReturnType<typeof loadConfig>,
+) {
+  const resolvedCfg = opts.cfg ?? cfg ?? loadConfig();
+  const explicitToken = normalizeDiscordToken(opts.token, "channels.discord.token");
+  const account = explicitToken
+    ? resolveAccountWithoutToken({ cfg: resolvedCfg, accountId: opts.accountId })
+    : resolveDiscordAccount({ cfg: resolvedCfg, accountId: opts.accountId });
+  const token =
+    explicitToken ??
+    resolveToken({
+      accountId: account.accountId,
+      fallbackToken: account.token,
+    });
   const rest = resolveRest(token, account.config.proxy, opts.rest);
   return { token, rest, account };
 }
 
 export function createDiscordClient(
   opts: DiscordClientOpts,
-  cfg = loadConfig(),
+  cfg?: ReturnType<typeof loadConfig>,
 ): { token: string; rest: RequestClient; request: RetryRunner } {
-  const { token, rest, account } = createDiscordRestClient(opts, cfg);
+  const { token, rest, account } = createDiscordRestClient(opts, opts.cfg ?? cfg);
   const request = createDiscordRetryRunner({
     retry: opts.retry,
     configRetry: account.config.retry,
@@ -284,5 +339,5 @@ export function createDiscordClient(
 }
 
 export function resolveDiscordRest(opts: DiscordClientOpts) {
-  return createDiscordRestClient(opts).rest;
+  return createDiscordRestClient(opts, opts.cfg).rest;
 }
