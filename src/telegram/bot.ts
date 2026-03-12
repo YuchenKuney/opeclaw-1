@@ -69,7 +69,7 @@ export type TelegramBotOptions = {
 
 export { getTelegramSequentialKey };
 
-function readRequestUrl(input: RequestInfo | URL): string | null {
+function readRequestUrl(input: unknown): string | null {
   if (typeof input === "string") {
     return input;
   }
@@ -83,7 +83,7 @@ function readRequestUrl(input: RequestInfo | URL): string | null {
   return null;
 }
 
-function extractTelegramApiMethod(input: RequestInfo | URL): string | null {
+function extractTelegramApiMethod(input: unknown): string | null {
   const url = readRequestUrl(input);
   if (!url) {
     return null;
@@ -178,7 +178,10 @@ export function createTelegramBot(opts: TelegramBotOptions) {
   }
   if (finalFetch) {
     const baseFetch = finalFetch;
-    finalFetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+    finalFetch = ((
+      input: Parameters<NonNullable<ApiClientOptions["fetch"]>>[0],
+      init?: Parameters<NonNullable<ApiClientOptions["fetch"]>>[1],
+    ) => {
       return Promise.resolve(baseFetch(input, init)).catch((err: unknown) => {
         try {
           tagTelegramNetworkError(err, {
