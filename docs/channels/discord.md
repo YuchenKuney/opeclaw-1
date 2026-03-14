@@ -311,6 +311,7 @@ Modal forms:
 - Add `components.modal` with up to 5 fields
 - Field types: `text`, `checkbox`, `radio`, `select`, `role-select`, `user-select`
 - OpenClaw adds a trigger button automatically
+- Set `components.bindSession: false` when a proactive form should feed the chat's normal session instead of the sender's isolated session
 
 Example:
 
@@ -322,6 +323,7 @@ Example:
   message: "Optional fallback text",
   components: {
     reusable: true,
+    bindSession: false,
     text: "Choose a path",
     blocks: [
       {

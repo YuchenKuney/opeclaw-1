@@ -144,6 +144,8 @@ export type DiscordModalSpec = {
 export type DiscordComponentMessageSpec = {
   text?: string;
   reusable?: boolean;
+  /** If false, route interactions through the channel's normal session instead of the sending session. */
+  bindSession?: boolean;
   container?: {
     accentColor?: string | number;
     spoiler?: boolean;
@@ -563,6 +565,7 @@ export function readDiscordComponentSpec(raw: unknown): DiscordComponentMessageS
     : undefined;
   const modalRaw = obj.modal;
   const reusable = typeof obj.reusable === "boolean" ? obj.reusable : undefined;
+  const bindSession = typeof obj.bindSession === "boolean" ? obj.bindSession : undefined;
   let modal: DiscordModalSpec | undefined;
   if (modalRaw !== undefined) {
     const modalObj = requireObject(modalRaw, "components.modal");
@@ -586,6 +589,7 @@ export function readDiscordComponentSpec(raw: unknown): DiscordComponentMessageS
   return {
     text: readOptionalString(obj.text),
     reusable,
+    bindSession,
     container:
       typeof obj.container === "object" && obj.container && !Array.isArray(obj.container)
         ? {
@@ -930,6 +934,7 @@ export function buildDiscordComponentMessage(params: {
   const entries: DiscordComponentEntry[] = [];
   const modals: DiscordModalEntry[] = [];
   const components: TopLevelComponents[] = [];
+  const boundSessionKey = params.spec.bindSession === false ? undefined : params.sessionKey;
   const containerChildren: Array<
     | Row<
         | Button
@@ -950,7 +955,7 @@ export function buildDiscordComponentMessage(params: {
   const addEntry = (entry: DiscordComponentEntry) => {
     entries.push({
       ...entry,
-      sessionKey: params.sessionKey,
+      sessionKey: boundSessionKey,
       agentId: params.agentId,
       accountId: params.accountId,
       reusable: entry.reusable ?? params.spec.reusable,
@@ -1048,7 +1053,7 @@ export function buildDiscordComponentMessage(params: {
       id: modalId,
       title: params.spec.modal.title,
       fields,
-      sessionKey: params.sessionKey,
+      sessionKey: boundSessionKey,
       agentId: params.agentId,
       accountId: params.accountId,
       reusable: params.spec.reusable,

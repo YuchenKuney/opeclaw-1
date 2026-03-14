@@ -64,6 +64,32 @@ describe("discord components", () => {
       }),
     ).toThrow("filename");
   });
+
+  it("can omit session binding for proactive forms", () => {
+    const spec = readDiscordComponentSpec({
+      bindSession: false,
+      modal: {
+        title: "Checkin",
+        fields: [{ type: "text", label: "How are you?" }],
+      },
+    });
+    if (!spec) {
+      throw new Error("Expected component spec to be parsed");
+    }
+
+    const result = buildDiscordComponentMessage({
+      spec,
+      sessionKey: "agent:main:discord:isolated:test",
+      agentId: "main",
+      accountId: "cherry",
+    });
+
+    expect(spec.bindSession).toBe(false);
+    expect(result.entries.every((entry) => entry.sessionKey === undefined)).toBe(true);
+    expect(result.modals.every((entry) => entry.sessionKey === undefined)).toBe(true);
+    expect(result.entries.every((entry) => entry.agentId === "main")).toBe(true);
+    expect(result.modals.every((entry) => entry.accountId === "cherry")).toBe(true);
+  });
 });
 
 describe("discord component registry", () => {

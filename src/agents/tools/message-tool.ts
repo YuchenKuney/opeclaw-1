@@ -146,6 +146,12 @@ const discordComponentMessageSchema = Type.Object(
         description: "Allow components to be used multiple times until they expire.",
       }),
     ),
+    bindSession: Type.Optional(
+      Type.Boolean({
+        description:
+          "When false, route button/select/modal submissions through the chat's normal session instead of the sending session.",
+      }),
+    ),
     container: Type.Optional(
       Type.Object({
         accentColor: Type.Optional(Type.String()),
