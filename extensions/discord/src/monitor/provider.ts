@@ -746,7 +746,6 @@ export async function monitorDiscordProvider(opts: MonitorDiscordOpts = {}) {
 
     const clientPlugins: Plugin[] = [
       createDiscordGatewayPlugin({
-        accountId: account.accountId,
         discordConfig: discordCfg,
         runtime,
       }),

@@ -220,7 +220,7 @@ function resolveGatewayInfoWithFallback(params: { runtime?: RuntimeEnv; error: u
 
 function createGatewayPlugin(params: {
   options: {
-    reconnect: { maxAttempts: number; baseDelay: number };
+    reconnect: { maxAttempts: number };
     intents: number;
     autoInteractions: boolean;
   };
