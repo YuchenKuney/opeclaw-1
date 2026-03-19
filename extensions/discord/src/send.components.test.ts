@@ -52,4 +52,29 @@ describe("sendDiscordComponentMessage", () => {
     const args = registerMock.mock.calls[0]?.[0];
     expect(args?.entries[0]?.sessionKey).toBe("agent:main:discord:channel:dm-1");
   });
+
+  it("passes explicit component expiry through to the registry", async () => {
+    const { rest, postMock, getMock } = makeDiscordRest();
+    getMock.mockResolvedValueOnce({
+      type: ChannelType.DM,
+      recipients: [{ id: "user-1" }],
+    });
+    postMock.mockResolvedValueOnce({ id: "msg1", channel_id: "dm-1" });
+
+    await sendDiscordComponentMessage(
+      "channel:dm-1",
+      {
+        expiresAtMs: 1_763_616_000_000,
+        blocks: [{ type: "actions", buttons: [{ label: "Tap" }] }],
+      },
+      {
+        rest,
+        token: "t",
+      },
+    );
+
+    expect(registerMock).toHaveBeenCalledTimes(1);
+    const args = registerMock.mock.calls[0]?.[0];
+    expect(args?.entries[0]?.expiresAt).toBe(1_763_616_000_000);
+  });
 });

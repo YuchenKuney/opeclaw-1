@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { MessageFlags } from "discord-api-types/v10";
 import { describe, expect, it, beforeEach } from "vitest";
 import {
@@ -97,6 +100,26 @@ describe("discord components", () => {
     expect(result.entries.every((entry) => entry.agentId === "main")).toBe(true);
     expect(result.modals.every((entry) => entry.accountId === "cherry")).toBe(true);
   });
+
+  it("propagates explicit component expiry to entries and modals", () => {
+    const spec = readDiscordComponentSpec({
+      expiresAtMs: 1_763_616_000_000,
+      blocks: [{ type: "actions", buttons: [{ label: "Approve", callbackData: "codex:approve" }] }],
+      modal: {
+        title: "Checkin",
+        fields: [{ type: "text", label: "How are you?" }],
+      },
+    });
+    if (!spec) {
+      throw new Error("Expected component spec to be parsed");
+    }
+
+    const result = buildDiscordComponentMessage({ spec });
+
+    expect(spec.expiresAtMs).toBe(1_763_616_000_000);
+    expect(result.entries.every((entry) => entry.expiresAt === 1_763_616_000_000)).toBe(true);
+    expect(result.modals.every((entry) => entry.expiresAt === 1_763_616_000_000)).toBe(true);
+  });
 });
 
 describe("discord component registry", () => {
@@ -127,5 +150,57 @@ describe("discord component registry", () => {
     const consumed = resolveDiscordComponentEntry({ id: "btn_1" });
     expect(consumed?.id).toBe("btn_1");
     expect(resolveDiscordComponentEntry({ id: "btn_1" })).toBeNull();
+  });
+
+  it("resolves persisted entries after the in-memory registry is reset", () => {
+    const previousStateDir = process.env.OPENCLAW_STATE_DIR;
+    const previousLegacyStateDir = process.env.CLAWDBOT_STATE_DIR;
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "openclaw-discord-components-"));
+
+    process.env.OPENCLAW_STATE_DIR = stateDir;
+    delete process.env.CLAWDBOT_STATE_DIR;
+
+    try {
+      clearDiscordComponentEntries();
+      registerDiscordComponentEntries({
+        entries: [{ id: "btn_2", kind: "button", label: "Confirm" }],
+        modals: [
+          {
+            id: "mdl_2",
+            title: "Details",
+            fields: [{ id: "fld_2", name: "notes", label: "Notes", type: "text" }],
+          },
+        ],
+        messageId: "msg_2",
+        ttlMs: 1000,
+      });
+
+      clearDiscordComponentEntries();
+
+      const persistedEntry = resolveDiscordComponentEntry({ id: "btn_2", consume: false });
+      expect(persistedEntry?.messageId).toBe("msg_2");
+
+      const persistedModal = resolveDiscordModalEntry({ id: "mdl_2", consume: false });
+      expect(persistedModal?.messageId).toBe("msg_2");
+
+      const consumedEntry = resolveDiscordComponentEntry({ id: "btn_2" });
+      expect(consumedEntry?.id).toBe("btn_2");
+
+      clearDiscordComponentEntries();
+      expect(resolveDiscordComponentEntry({ id: "btn_2" })).toBeNull();
+    } finally {
+      clearDiscordComponentEntries();
+      if (previousStateDir === undefined) {
+        delete process.env.OPENCLAW_STATE_DIR;
+      } else {
+        process.env.OPENCLAW_STATE_DIR = previousStateDir;
+      }
+      if (previousLegacyStateDir === undefined) {
+        delete process.env.CLAWDBOT_STATE_DIR;
+      } else {
+        process.env.CLAWDBOT_STATE_DIR = previousLegacyStateDir;
+      }
+      fs.rmSync(stateDir, { recursive: true, force: true });
+    }
   });
 });
