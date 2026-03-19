@@ -60,6 +60,7 @@ export function createSubagentRegistryLifecycleController(params: {
   resumeSubagentRun(runId: string): void;
   captureSubagentCompletionReply: typeof captureSubagentCompletionReply;
   runSubagentAnnounceFlow: typeof runSubagentAnnounceFlow;
+  sendExternalCompletionNotification(entry: SubagentRunRecord): Promise<void>;
   warn(message: string, meta?: Record<string, unknown>): void;
 }) {
   const freezeRunResultAtCompletion = async (entry: SubagentRunRecord): Promise<boolean> => {
@@ -179,6 +180,7 @@ export function createSubagentRegistryLifecycleController(params: {
       cleanup: giveUpParams.entry.cleanup,
       completedAt: Date.now(),
     });
+    await params.sendExternalCompletionNotification(giveUpParams.entry);
   };
 
   const beginSubagentCleanup = (runId: string) => {
@@ -267,13 +269,16 @@ export function createSubagentRegistryLifecycleController(params: {
   const finalizeSubagentCleanup = async (
     runId: string,
     cleanup: "delete" | "keep",
-    didAnnounce: boolean,
+    announceResult: {
+      didAnnounce: boolean;
+      wokeContinuation: boolean;
+    },
   ) => {
     const entry = params.runs.get(runId);
     if (!entry) {
       return;
     }
-    if (didAnnounce) {
+    if (announceResult.didAnnounce) {
       setDetachedTaskDeliveryStatusByRunId({
         runId,
         deliveryStatus: "delivered",
@@ -297,6 +302,9 @@ export function createSubagentRegistryLifecycleController(params: {
         cleanup,
         completedAt: Date.now(),
       });
+      if (!announceResult.wokeContinuation) {
+        await params.sendExternalCompletionNotification(entry);
+      }
       return;
     }
 
@@ -350,6 +358,7 @@ export function createSubagentRegistryLifecycleController(params: {
         cleanup,
         completedAt: now,
       });
+      await params.sendExternalCompletionNotification(entry);
       return;
     }
 
@@ -369,8 +378,12 @@ export function createSubagentRegistryLifecycleController(params: {
       return false;
     }
     const requesterOrigin = normalizeDeliveryContext(entry.requesterOrigin);
+    let wokeContinuation = false;
     const finalizeAnnounceCleanup = (didAnnounce: boolean) => {
-      void finalizeSubagentCleanup(runId, entry.cleanup, didAnnounce).catch((err) => {
+      void finalizeSubagentCleanup(runId, entry.cleanup, {
+        didAnnounce,
+        wokeContinuation,
+      }).catch((err) => {
         defaultRuntime.log(`[warn] subagent cleanup finalize failed (${runId}): ${String(err)}`);
         const current = params.runs.get(runId);
         if (!current || current.cleanupCompletedAt) {
@@ -401,6 +414,9 @@ export function createSubagentRegistryLifecycleController(params: {
         spawnMode: entry.spawnMode,
         expectsCompletionMessage: entry.expectsCompletionMessage,
         wakeOnDescendantSettle: entry.wakeOnDescendantSettle === true,
+        onWakeContinuationStarted: () => {
+          wokeContinuation = true;
+        },
       })
       .then((didAnnounce) => {
         finalizeAnnounceCleanup(didAnnounce);

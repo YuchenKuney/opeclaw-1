@@ -278,6 +278,8 @@ export function createSubagentRunManager(params: {
     attachmentsDir?: string;
     attachmentsRootDir?: string;
     retainAttachmentsOnKeep?: boolean;
+    notifyChannel?: string;
+    notifyTarget?: string;
   }) => {
     const now = Date.now();
     const cfg = params.loadConfig();
@@ -318,6 +320,8 @@ export function createSubagentRunManager(params: {
       attachmentsDir: registerParams.attachmentsDir,
       attachmentsRootDir: registerParams.attachmentsRootDir,
       retainAttachmentsOnKeep: registerParams.retainAttachmentsOnKeep,
+      notifyChannel: registerParams.notifyChannel,
+      notifyTarget: registerParams.notifyTarget,
     });
     try {
       createRunningTaskRun({

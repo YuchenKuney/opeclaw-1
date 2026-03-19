@@ -245,6 +245,52 @@ async function emitSubagentEndedHookForRun(params: {
   });
 }
 
+async function sendExternalCompletionNotification(entry: SubagentRunRecord): Promise<void> {
+  const channel = entry.notifyChannel?.trim();
+  const target = entry.notifyTarget?.trim();
+  if (!channel || !target) {
+    return;
+  }
+
+  const normalizedRequesterOrigin = normalizeDeliveryContext(entry.requesterOrigin);
+  const normalizedNotifyChannel = normalizeDeliveryContext({ channel })?.channel ?? channel;
+  const accountId =
+    normalizedRequesterOrigin?.channel === normalizedNotifyChannel
+      ? normalizedRequesterOrigin.accountId
+      : undefined;
+  const taskLabel = entry.label || entry.task || "task";
+  const outcome = entry.outcome;
+  const statusEmoji =
+    outcome?.status === "error" ? "❌" : outcome?.status === "timeout" ? "⏱️" : "✅";
+  const statusText =
+    outcome?.status === "error"
+      ? "failed"
+      : outcome?.status === "timeout"
+        ? "timed out"
+        : "completed";
+
+  try {
+    await subagentRegistryDeps.callGateway({
+      method: "send",
+      params: {
+        channel,
+        to: target,
+        message: `${statusEmoji} Subagent "${taskLabel}" ${statusText}`,
+        accountId,
+        idempotencyKey: `subagent-complete-${entry.runId}`,
+      },
+      timeoutMs: 15_000,
+    });
+  } catch (err) {
+    log.warn("external completion notification failed", {
+      err,
+      runId: entry.runId,
+      channel,
+      target,
+    });
+  }
+}
+
 const subagentLifecycleController = createSubagentRegistryLifecycleController({
   runs: subagentRuns,
   resumedRuns,
@@ -260,6 +306,7 @@ const subagentLifecycleController = createSubagentRegistryLifecycleController({
   captureSubagentCompletionReply: (sessionKey) =>
     subagentRegistryDeps.captureSubagentCompletionReply(sessionKey),
   runSubagentAnnounceFlow: (params) => subagentRegistryDeps.runSubagentAnnounceFlow(params),
+  sendExternalCompletionNotification,
   warn: (message, meta) => log.warn(message, meta),
 });
 
@@ -588,6 +635,8 @@ export function registerSubagentRun(params: {
   attachmentsDir?: string;
   attachmentsRootDir?: string;
   retainAttachmentsOnKeep?: boolean;
+  notifyChannel?: string;
+  notifyTarget?: string;
 }) {
   subagentRunManager.registerSubagentRun(params);
 }
