@@ -575,6 +575,61 @@ describe("discord component interactions", () => {
     expect(resolveDiscordModalEntry({ id: "mdl_1" })).toBeNull();
   });
 
+  it("falls back to raw modal payload values for radio groups", async () => {
+    registerDiscordComponentEntries({
+      entries: [],
+      modals: [
+        createModalEntry({
+          fields: [
+            {
+              id: "fld_1",
+              name: "mood",
+              label: "今晚心情",
+              type: "radio",
+              required: true,
+              options: [
+                { label: "不错", value: "mood_good" },
+                { label: "一般", value: "mood_fair" },
+              ],
+            },
+          ],
+        }),
+      ],
+    });
+
+    const { interaction, acknowledge } = createModalInteraction({
+      fields: {
+        getText: (_key: string) => undefined,
+        getStringSelect: (_key: string) => {
+          throw new Error("Missing required field: fld_1");
+        },
+        getRoleSelect: (_key: string) => [],
+        getUserSelect: (_key: string) => [],
+      } as unknown as ModalInteraction["fields"],
+      rawData: {
+        channel_id: "dm-channel",
+        id: "interaction-radio-1",
+        data: {
+          components: [
+            {
+              component: {
+                custom_id: "fld_1",
+                value: "mood_good",
+              },
+            },
+          ],
+        },
+      } as unknown as ModalInteraction["rawData"],
+    });
+
+    const modal = createDiscordComponentModal(createComponentContext());
+
+    await modal.run(interaction, { mid: "mdl_1" } as ComponentData);
+
+    expect(acknowledge).toHaveBeenCalledTimes(1);
+    expect(lastDispatchCtx?.BodyForAgent).toContain("- 今晚心情: 不错");
+  });
+
   it("does not mark guild modal events as command-authorized for non-allowlisted users", async () => {
     registerDiscordComponentEntries({
       entries: [],

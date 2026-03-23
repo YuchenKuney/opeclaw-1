@@ -128,6 +128,66 @@ function mapOptionLabels(
   return values.map((value) => map.get(value) ?? value);
 }
 
+function normalizeRawComponentValues(value: unknown): string[] {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed ? [trimmed] : [];
+  }
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value
+    .map((item) => (typeof item === "string" ? item.trim() : ""))
+    .filter((item) => item.length > 0);
+}
+
+function resolveModalFieldValuesFromRaw(
+  fieldId: string,
+  interaction: ModalInteraction,
+): string[] | null {
+  const rawData = interaction.rawData;
+  if (!rawData || typeof rawData !== "object" || !("data" in rawData)) {
+    return null;
+  }
+  const data = (rawData as { data?: { components?: unknown } }).data;
+  if (!data || typeof data !== "object" || !Array.isArray(data.components)) {
+    return null;
+  }
+
+  for (const rawComponent of data.components) {
+    if (!rawComponent || typeof rawComponent !== "object") {
+      continue;
+    }
+    const component = "component" in rawComponent ? rawComponent.component : rawComponent;
+    if (!component || typeof component !== "object") {
+      continue;
+    }
+    const customId =
+      "custom_id" in component && typeof component.custom_id === "string"
+        ? component.custom_id.trim()
+        : "";
+    if (customId !== fieldId) {
+      continue;
+    }
+
+    const directValue =
+      "value" in component
+        ? normalizeRawComponentValues(component.value)
+        : normalizeRawComponentValues(undefined);
+    if (directValue.length > 0) {
+      return directValue;
+    }
+
+    const listValues =
+      "values" in component
+        ? normalizeRawComponentValues(component.values)
+        : normalizeRawComponentValues(undefined);
+    return listValues;
+  }
+
+  return null;
+}
+
 /**
  * The component custom id only carries the logical button id. Channel binding
  * comes from Discord's trusted interaction payload.
@@ -655,10 +715,22 @@ export function resolveModalFieldValues(
       case "select":
       case "checkbox":
       case "radio": {
-        const values = required
-          ? fields.getStringSelect(field.id, true)
-          : (fields.getStringSelect(field.id) ?? []);
-        return mapOptionLabels(optionLabels, values);
+        let values: string[] = [];
+        try {
+          values =
+            (required
+              ? fields.getStringSelect(field.id, true)
+              : (fields.getStringSelect(field.id) ?? [])) ?? [];
+        } catch (err) {
+          if (field.type !== "radio") {
+            throw err;
+          }
+        }
+        const resolvedValues =
+          values.length > 0
+            ? values
+            : (resolveModalFieldValuesFromRaw(field.id, interaction) ?? []);
+        return mapOptionLabels(optionLabels, resolvedValues);
       }
       case "role-select": {
         try {
