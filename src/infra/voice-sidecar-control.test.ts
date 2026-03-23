@@ -66,7 +66,7 @@ describe("recoverVoiceSidecar", () => {
     expect(spawnSyncMock).toHaveBeenNthCalledWith(
       2,
       "launchctl",
-      ["kickstart", "-k", `gui/${process.getuid()}/com.cherry.realtime-voice`],
+      ["kickstart", "-k", `gui/${process.getuid?.()}/com.cherry.realtime-voice`],
       expect.objectContaining({ encoding: "utf8", timeout: 5000 }),
     );
   });

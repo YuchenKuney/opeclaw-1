@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { OpenClawPluginApi } from "openclaw/plugin-sdk";
+import type { OpenClawPluginApi } from "openclaw/plugin-sdk/core";
 
 type HuashanAutomationGuardConfig = {
   dedupeMediaSends?: {
