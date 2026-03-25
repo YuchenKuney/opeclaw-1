@@ -66,17 +66,36 @@ export async function captureScreenshot(opts: {
   return await withCdpSocket(opts.wsUrl, async (send) => {
     await send("Page.enable");
 
-    let clip: { x: number; y: number; width: number; height: number; scale: number } | undefined;
+    // For full-page captures, temporarily expand the viewport to the content
+    // size so the entire page fits within the viewport. This avoids using
+    // captureBeyondViewport: true which, combined with fromSurface: true,
+    // triggers a Chromium compositor bug that drops cross-origin image textures.
+    let didOverrideViewport = false;
     if (opts.fullPage) {
       const metrics = (await send("Page.getLayoutMetrics")) as {
         cssContentSize?: { width?: number; height?: number };
         contentSize?: { width?: number; height?: number };
       };
       const size = metrics?.cssContentSize ?? metrics?.contentSize;
-      const width = Number(size?.width ?? 0);
-      const height = Number(size?.height ?? 0);
-      if (width > 0 && height > 0) {
-        clip = { x: 0, y: 0, width, height, scale: 1 };
+      const contentWidth = Number(size?.width ?? 0);
+      const contentHeight = Number(size?.height ?? 0);
+      if (contentWidth > 0 && contentHeight > 0) {
+        const vpResult = (await send("Runtime.evaluate", {
+          expression: "({ w: window.innerWidth, h: window.innerHeight })",
+          returnByValue: true,
+        })) as { result?: { value?: { w?: number; h?: number } } };
+        const currentW = Number(vpResult?.result?.value?.w ?? 0);
+        const currentH = Number(vpResult?.result?.value?.h ?? 0);
+        // deviceScaleFactor: 0 means "do not override" per CDP spec.
+        // This raw CDP path uses a fresh WebSocket with no prior emulation
+        // state, so the browser's own scale factor and mobile mode are kept.
+        await send("Emulation.setDeviceMetricsOverride", {
+          width: Math.max(currentW, contentWidth),
+          height: Math.max(currentH, contentHeight),
+          deviceScaleFactor: 0,
+          mobile: false,
+        });
+        didOverrideViewport = true;
       }
     }
 
@@ -84,19 +103,24 @@ export async function captureScreenshot(opts: {
     const quality =
       format === "jpeg" ? Math.max(0, Math.min(100, Math.round(opts.quality ?? 85))) : undefined;
 
-    const result = (await send("Page.captureScreenshot", {
-      format,
-      ...(quality !== undefined ? { quality } : {}),
-      fromSurface: true,
-      captureBeyondViewport: true,
-      ...(clip ? { clip } : {}),
-    })) as { data?: string };
+    try {
+      const result = (await send("Page.captureScreenshot", {
+        format,
+        ...(quality !== undefined ? { quality } : {}),
+        fromSurface: false,
+        captureBeyondViewport: true,
+      })) as { data?: string };
 
-    const base64 = result?.data;
-    if (!base64) {
-      throw new Error("Screenshot failed: missing data");
+      const base64 = result?.data;
+      if (!base64) {
+        throw new Error("Screenshot failed: missing data");
+      }
+      return Buffer.from(base64, "base64");
+    } finally {
+      if (didOverrideViewport) {
+        await send("Emulation.clearDeviceMetricsOverride").catch(() => {});
+      }
     }
-    return Buffer.from(base64, "base64");
   });
 }
 
