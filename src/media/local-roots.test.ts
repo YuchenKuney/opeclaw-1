@@ -28,31 +28,31 @@ describe("local media roots", () => {
   }
 
   function expectNormalizedRootsContain(
-    roots: readonly string[],
+    roots: readonly LocalMediaRoot[],
     expectedRoots: readonly string[],
   ) {
-    const normalizedRoots = roots.map(normalizeHostPath);
+    const normalizedRoots = roots.map(normalizeMediaRootPath);
     expectedRoots.forEach((expectedRoot) => {
       expect(normalizedRoots).toContain(normalizeHostPath(expectedRoot));
     });
   }
 
   function expectNormalizedRootsExclude(
-    roots: readonly string[],
+    roots: readonly LocalMediaRoot[],
     excludedRoots: readonly string[],
   ) {
-    const normalizedRoots = roots.map(normalizeHostPath);
+    const normalizedRoots = roots.map(normalizeMediaRootPath);
     excludedRoots.forEach((excludedRoot) => {
       expect(normalizedRoots).not.toContain(normalizeHostPath(excludedRoot));
     });
   }
 
   function expectPicturesRootPresence(params: {
-    roots: readonly string[];
+    roots: readonly LocalMediaRoot[];
     shouldContainPictures: boolean;
     picturesRoot?: string;
   }) {
-    const normalizedRoots = params.roots.map(normalizeHostPath);
+    const normalizedRoots = params.roots.map(normalizeMediaRootPath);
     const picturesRoot = normalizeHostPath(params.picturesRoot ?? "/Users/peter/Pictures");
     if (params.shouldContainPictures) {
       expect(normalizedRoots).toContain(picturesRoot);
@@ -63,7 +63,7 @@ describe("local media roots", () => {
 
   function expectAgentMediaRootsCase(params: {
     stateDir: string;
-    getRoots: () => readonly string[];
+    getRoots: () => readonly LocalMediaRoot[];
     expectedContained?: readonly string[];
     expectedExcluded?: readonly string[];
     minLength?: number;
@@ -79,7 +79,6 @@ describe("local media roots", () => {
       expect(roots.length).toBeGreaterThanOrEqual(params.minLength);
     }
   }
-
   afterEach(() => {
     vi.unstubAllEnvs();
   });
@@ -108,6 +107,42 @@ describe("local media roots", () => {
       expectedExcluded: expectedExcluded.map((suffix) => path.join(stateDir, suffix)),
       minLength,
     });
+  });
+
+  it("uses configured fs roots for direct agent-scoped media roots", () => {
+    const roots = getAgentScopedMediaLocalRoots(
+      {
+        tools: {
+          fs: {
+            roots: [{ path: "/packs/shared/manual.pdf", kind: "file", access: "ro" }],
+          },
+        },
+      },
+      "ops",
+    );
+
+    expect(asMediaRoots(roots)).toEqual([
+      {
+        path: normalizeHostPath("/packs/shared/manual.pdf"),
+        kind: "file",
+        access: "ro",
+      },
+    ]);
+  });
+
+  it("preserves empty configured fs roots as direct deny-all media roots", () => {
+    const roots = getAgentScopedMediaLocalRoots(
+      {
+        tools: {
+          fs: {
+            roots: [],
+          },
+        },
+      },
+      "ops",
+    );
+
+    expect(roots).toEqual([]);
   });
 
   it("adds concrete parent roots for local media sources without widening to filesystem root", () => {
