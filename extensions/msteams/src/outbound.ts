@@ -1,4 +1,5 @@
 import { createAttachedChannelResultAdapter } from "openclaw/plugin-sdk/channel-send-result";
+import type { LocalMediaRoot } from "openclaw/plugin-sdk/media-runtime";
 import { resolveOutboundSendDep } from "openclaw/plugin-sdk/outbound-runtime";
 import type { ChannelOutboundAdapter } from "../runtime-api.js";
 import { chunkTextForOutbound } from "../runtime-api.js";
@@ -27,7 +28,7 @@ export const msteamsOutbound: ChannelOutboundAdapter = {
       type SendFn = (
         to: string,
         text: string,
-        opts?: { mediaUrl?: string; mediaLocalRoots?: readonly string[] },
+        opts?: { mediaUrl?: string; mediaLocalRoots?: readonly LocalMediaRoot[] },
       ) => Promise<{ messageId: string; conversationId: string }>;
       const send =
         resolveOutboundSendDep<SendFn>(deps, "msteams") ??

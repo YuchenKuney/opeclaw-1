@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { LocalMediaRoot } from "../../../src/media/local-media-access.js";
 
 const {
   editMessageMSTeamsMock,
@@ -99,7 +100,7 @@ async function runAction(params: {
   cfg?: Record<string, unknown>;
   params?: Record<string, unknown>;
   toolContext?: Record<string, unknown>;
-  mediaLocalRoots?: readonly string[];
+  mediaLocalRoots?: readonly LocalMediaRoot[];
 }) {
   const handleAction = requireMSTeamsHandleAction();
   return await handleAction({

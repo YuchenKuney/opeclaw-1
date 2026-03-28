@@ -35,6 +35,7 @@ import {
   recordInboundSessionMetaSafe,
 } from "openclaw/plugin-sdk/conversation-runtime";
 import { getAgentScopedMediaLocalRoots } from "openclaw/plugin-sdk/media-runtime";
+import type { LocalMediaRoot } from "openclaw/plugin-sdk/media-runtime";
 import {
   executePluginCommand,
   getPluginCommandSpecs,
@@ -506,7 +507,7 @@ export const registerTelegramNativeCommands = ({
     chatId: number;
     threadSpec: ReturnType<typeof resolveTelegramThreadSpec>;
     route: ReturnType<typeof resolveTelegramConversationRoute>["route"];
-    mediaLocalRoots: readonly string[] | undefined;
+    mediaLocalRoots?: readonly LocalMediaRoot[] | undefined;
     tableMode: ReturnType<typeof resolveMarkdownTableMode>;
     chunkMode: ReturnType<typeof resolveChunkMode>;
   } | null> => {
@@ -565,7 +566,7 @@ export const registerTelegramNativeCommands = ({
     sessionKeyForInternalHooks?: string;
     mirrorIsGroup?: boolean;
     mirrorGroupId?: string;
-    mediaLocalRoots?: readonly string[];
+    mediaLocalRoots?: readonly LocalMediaRoot[];
     threadSpec: ReturnType<typeof resolveTelegramThreadSpec>;
     tableMode: ReturnType<typeof resolveMarkdownTableMode>;
     chunkMode: ReturnType<typeof resolveChunkMode>;

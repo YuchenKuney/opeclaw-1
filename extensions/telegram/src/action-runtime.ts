@@ -1,6 +1,7 @@
 import type { AgentToolResult } from "@mariozechner/pi-agent-core";
 import { readBooleanParam } from "openclaw/plugin-sdk/boolean-param";
 import { resolveReactionMessageId } from "openclaw/plugin-sdk/channel-actions";
+import type { LocalMediaRoot } from "openclaw/plugin-sdk/media-runtime";
 import {
   jsonResult,
   readNumberParam,
@@ -213,7 +214,7 @@ export async function handleTelegramAction(
   params: Record<string, unknown>,
   cfg: OpenClawConfig,
   options?: {
-    mediaLocalRoots?: readonly string[];
+    mediaLocalRoots?: readonly LocalMediaRoot[];
   },
 ): Promise<AgentToolResult<unknown>> {
   const { action, accountId } = {

@@ -1,11 +1,12 @@
 import { buildOutboundMediaLoadOptions } from "./load-options.js";
+import type { LocalMediaRoot } from "./local-media-access.js";
 import { saveMediaBuffer } from "./store.js";
 import { loadWebMedia } from "./web-media.js";
 
 export async function resolveOutboundAttachmentFromUrl(
   mediaUrl: string,
   maxBytes: number,
-  options?: { localRoots?: readonly string[] },
+  options?: { localRoots?: readonly LocalMediaRoot[] },
 ): Promise<{ path: string; contentType?: string }> {
   const media = await loadWebMedia(
     mediaUrl,

@@ -9,6 +9,7 @@ import { resolveStateDir } from "../config/paths.js";
 import { safeFileURLToPath } from "../infra/local-file-access.js";
 import { resolvePreferredOpenClawTmpDir } from "../infra/tmp-openclaw-dir.js";
 import { resolveUserPath } from "../utils.js";
+import type { LocalMediaRoot } from "./local-media-access.js";
 
 type BuildMediaLocalRootsOptions = {
   preferredTmpDir?: string;
@@ -110,15 +111,13 @@ export function getAgentScopedMediaLocalRootsForSources(params: {
   cfg: OpenClawConfig;
   agentId?: string;
   mediaSources?: readonly string[];
-}): readonly string[] {
+}): readonly LocalMediaRoot[] {
   const fsConfig = resolveToolFsConfig({ cfg: params.cfg, agentId: params.agentId });
   if (fsConfig.roots) {
-    // Preserve fs-root metadata for outbound media checks even though the
-    // broader outbound plumbing still exposes this list as string[] today.
     return fsConfig.roots.map((root) => ({
       ...root,
       path: path.resolve(root.path),
-    })) as unknown as string[];
+    }));
   }
   const roots = getAgentScopedMediaLocalRoots(params.cfg, params.agentId);
   if (fsConfig.workspaceOnly) {

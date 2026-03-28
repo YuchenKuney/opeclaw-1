@@ -1,18 +1,20 @@
+import type { LocalMediaRoot } from "./local-media-access.js";
+
 export type OutboundMediaLoadParams = {
   maxBytes?: number;
-  mediaLocalRoots?: readonly string[];
+  mediaLocalRoots?: readonly LocalMediaRoot[];
   optimizeImages?: boolean;
 };
 
 export type OutboundMediaLoadOptions = {
   maxBytes?: number;
-  localRoots?: readonly string[];
+  localRoots?: readonly LocalMediaRoot[];
   optimizeImages?: boolean;
 };
 
 export function resolveOutboundMediaLocalRoots(
-  mediaLocalRoots?: readonly string[],
-): readonly string[] | undefined {
+  mediaLocalRoots?: readonly LocalMediaRoot[],
+): readonly LocalMediaRoot[] | undefined {
   // Preserve an explicit empty allowlist as deny-all instead of falling back
   // to default local media roots.
   return mediaLocalRoots === undefined ? undefined : mediaLocalRoots;

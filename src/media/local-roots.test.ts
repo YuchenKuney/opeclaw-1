@@ -17,8 +17,8 @@ function normalizeMediaRootPath(root: LocalMediaRoot): string {
   return normalizeHostPath(typeof root === "string" ? root : root.path);
 }
 
-function asMediaRoots(roots: readonly string[]): readonly LocalMediaRoot[] {
-  return roots as unknown as readonly LocalMediaRoot[];
+function asMediaRoots(roots: readonly LocalMediaRoot[]): readonly LocalMediaRoot[] {
+  return roots;
 }
 
 describe("local media roots", () => {

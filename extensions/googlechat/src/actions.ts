@@ -1,3 +1,4 @@
+import type { LocalMediaRoot } from "openclaw/plugin-sdk/media-runtime";
 import type {
   ChannelMessageActionAdapter,
   ChannelMessageActionName,
@@ -53,7 +54,7 @@ function resolveAppUserNames(account: { config: { botUser?: string | null } }) {
 async function loadGoogleChatActionMedia(params: {
   mediaUrl: string;
   maxBytes: number;
-  mediaLocalRoots?: readonly string[];
+  mediaLocalRoots?: readonly LocalMediaRoot[];
 }) {
   const runtime = getGoogleChatRuntime();
   return /^https?:\/\//i.test(params.mediaUrl)

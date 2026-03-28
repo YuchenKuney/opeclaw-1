@@ -1,4 +1,5 @@
 import type { MarkdownTableMode } from "openclaw/plugin-sdk/config-runtime";
+import type { LocalMediaRoot } from "openclaw/plugin-sdk/media-runtime";
 import {
   resolveOutboundMediaUrls,
   sendMediaWithLeadingCaption,
@@ -32,7 +33,7 @@ function shouldSuppressReasoningReply(payload: ReplyPayload): boolean {
 export async function deliverWebReply(params: {
   replyResult: ReplyPayload;
   msg: WebInboundMsg;
-  mediaLocalRoots?: readonly string[];
+  mediaLocalRoots?: readonly LocalMediaRoot[];
   maxMediaBytes: number;
   textLimit: number;
   chunkMode?: ChunkMode;

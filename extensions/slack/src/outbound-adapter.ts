@@ -7,6 +7,7 @@ import {
   resolveInteractiveTextFallback,
   type InteractiveReply,
 } from "openclaw/plugin-sdk/interactive-runtime";
+import type { LocalMediaRoot } from "openclaw/plugin-sdk/media-runtime";
 import {
   resolveOutboundSendDep,
   type OutboundIdentity,
@@ -82,7 +83,7 @@ async function sendSlackOutboundMessage(params: {
   to: string;
   text: string;
   mediaUrl?: string;
-  mediaLocalRoots?: readonly string[];
+  mediaLocalRoots?: readonly LocalMediaRoot[];
   blocks?: NonNullable<Parameters<typeof sendMessageSlack>[2]>["blocks"];
   accountId?: string | null;
   deps?: { [channelId: string]: unknown } | null;
