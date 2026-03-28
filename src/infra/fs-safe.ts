@@ -7,9 +7,9 @@ import os from "node:os";
 import path from "node:path";
 import { logWarn } from "../logger.js";
 import { sameFileIdentity } from "./file-identity.js";
-import { runPinnedWriteHelper } from "./fs-pinned-write-helper.js";
+import { runPinnedUnlinkHelper, runPinnedWriteHelper } from "./fs-pinned-write-helper.js";
 import { expandHomePrefix } from "./home-dir.js";
-import { assertNoPathAliasEscape } from "./path-alias-guards.js";
+import { assertNoPathAliasEscape, PATH_ALIAS_POLICIES } from "./path-alias-guards.js";
 import {
   hasNodeErrorCode,
   isNotFoundPathError,
@@ -661,6 +661,35 @@ export async function writeFileFromPathWithinRoot(params: {
   });
 }
 
+export async function removeFileWithinRoot(params: {
+  rootDir: string;
+  relativePath: string;
+}): Promise<void> {
+  if (process.platform === "win32") {
+    await removeFileWithinRootLegacy(params);
+    return;
+  }
+
+  const pinned = await resolvePinnedDeleteTargetWithinRoot(params);
+  await runPinnedUnlinkHelper({
+    rootPath: pinned.rootReal,
+    relativeParentPath: pinned.relativeParentPath,
+    basename: pinned.basename,
+  }).catch((error) => {
+    throw normalizePinnedUnlinkError(error);
+  });
+
+  try {
+    await fs.lstat(pinned.targetPath);
+    throw new SafeOpenError("path-mismatch", "path still exists after unlink");
+  } catch (err) {
+    if (isNotFoundPathError(err)) {
+      return;
+    }
+    throw err;
+  }
+}
+
 async function resolvePinnedWriteTargetWithinRoot(params: {
   rootDir: string;
   relativePath: string;
@@ -724,9 +753,63 @@ async function resolvePinnedWriteTargetWithinRoot(params: {
   };
 }
 
+async function resolvePinnedDeleteTargetWithinRoot(params: {
+  rootDir: string;
+  relativePath: string;
+}): Promise<{
+  rootReal: string;
+  targetPath: string;
+  relativeParentPath: string;
+  basename: string;
+}> {
+  const { rootReal, resolved } = await resolvePathWithinRoot(params);
+  try {
+    await assertNoPathAliasEscape({
+      absolutePath: resolved,
+      rootPath: rootReal,
+      boundaryLabel: "root",
+      policy: PATH_ALIAS_POLICIES.unlinkTarget,
+    });
+  } catch (err) {
+    throw new SafeOpenError("invalid-path", "path alias escape blocked", { cause: err });
+  }
+
+  const relativeResolved = path.relative(rootReal, resolved);
+  if (relativeResolved.startsWith("..") || path.isAbsolute(relativeResolved)) {
+    throw new SafeOpenError("outside-workspace", "file is outside workspace root");
+  }
+  const relativePosix = relativeResolved
+    ? relativeResolved.split(path.sep).join(path.posix.sep)
+    : "";
+  const basename = path.posix.basename(relativePosix);
+  if (!basename || basename === "." || basename === "/") {
+    throw new SafeOpenError("invalid-path", "invalid target path");
+  }
+
+  return {
+    rootReal,
+    targetPath: resolved,
+    relativeParentPath:
+      path.posix.dirname(relativePosix) === "." ? "" : path.posix.dirname(relativePosix),
+    basename,
+  };
+}
+
 function normalizePinnedWriteError(error: unknown): Error {
   if (error instanceof SafeOpenError) {
     return error;
+  }
+  return new SafeOpenError("invalid-path", "path is not a regular file under root", {
+    cause: error instanceof Error ? error : undefined,
+  });
+}
+
+function normalizePinnedUnlinkError(error: unknown): Error {
+  if (error instanceof SafeOpenError) {
+    return error;
+  }
+  if (error instanceof Error && /no such file or directory|enoent/i.test(error.message)) {
+    return new SafeOpenError("not-found", "file not found", { cause: error });
   }
   return new SafeOpenError("invalid-path", "path is not a regular file under root", {
     cause: error instanceof Error ? error : undefined,
@@ -855,5 +938,20 @@ async function copyFileWithinRootLegacy(
     if (target && !targetClosedByUs) {
       await target.handle.close().catch(() => {});
     }
+  }
+}
+
+async function removeFileWithinRootLegacy(params: {
+  rootDir: string;
+  relativePath: string;
+}): Promise<void> {
+  const target = await resolvePinnedDeleteTargetWithinRoot(params);
+  try {
+    await fs.rm(target.targetPath);
+  } catch (err) {
+    if (isNotFoundPathError(err)) {
+      throw new SafeOpenError("not-found", "file not found");
+    }
+    throw err;
   }
 }
