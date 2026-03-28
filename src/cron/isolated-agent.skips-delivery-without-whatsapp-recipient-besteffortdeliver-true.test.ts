@@ -364,25 +364,28 @@ describe("runCronIsolatedAgentTurn", () => {
     });
   });
 
-  it("skips announce when messaging tool already sent to target", async () => {
-    await withTelegramAnnounceFixture(async ({ home, storePath, deps }) => {
-      mockAgentPayloads([{ text: "sent" }], {
-        didSendViaMessagingTool: true,
-        messagingToolSentTargets: [{ tool: "message", provider: "telegram", to: "123" }],
-      });
+  it.each(["cron-owned", "shared"] as const)(
+    "skips announce when messaging tool already sent to target for %s callers",
+    async (deliveryContract) => {
+      await withTelegramAnnounceFixture(async ({ home, storePath, deps }) => {
+        mockAgentPayloads([{ text: "sent" }], {
+          didSendViaMessagingTool: true,
+          messagingToolSentTargets: [{ tool: "message", provider: "telegram", to: "123" }],
+        });
 
-      const res = await runExplicitTelegramAnnounceTurn({
-        home,
-        storePath,
-        deps,
-        deliveryContract: "shared",
-      });
+        const res = await runExplicitTelegramAnnounceTurn({
+          home,
+          storePath,
+          deps,
+          deliveryContract,
+        });
 
-      expectDeliveredOk(res);
-      expect(runSubagentAnnounceFlow).not.toHaveBeenCalled();
-      expect(deps.sendMessageTelegram).not.toHaveBeenCalled();
-    });
-  });
+        expectDeliveredOk(res);
+        expect(runSubagentAnnounceFlow).not.toHaveBeenCalled();
+        expect(deps.sendMessageTelegram).not.toHaveBeenCalled();
+      });
+    },
+  );
 
   it("reports not-delivered when best-effort structured outbound sends all fail", async () => {
     await expectBestEffortTelegramNotDelivered({

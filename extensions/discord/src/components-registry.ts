@@ -3,7 +3,7 @@ import path from "node:path";
 import { resolveStateDir } from "openclaw/plugin-sdk/state-paths";
 import type { DiscordComponentEntry, DiscordModalEntry } from "./components.js";
 
-const DEFAULT_COMPONENT_TTL_MS = 30 * 60 * 1000;
+const DEFAULT_COMPONENT_TTL_MS = 24 * 60 * 60 * 1000;
 const DISCORD_COMPONENT_REGISTRY_STATE_KEY = "__openclawDiscordComponentRegistryState";
 
 type DiscordComponentRegistryBucket = "entries" | "modals";

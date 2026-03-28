@@ -24,6 +24,11 @@ vi.mock("./components-registry.js", () => ({
   registerDiscordComponentEntries: vi.fn(),
 }));
 
+vi.mock("openclaw/plugin-sdk/web-media", async () => {
+  const { discordWebMediaMockFactory } = await import("./send.test-harness.js");
+  return discordWebMediaMockFactory();
+});
+
 describe("sendDiscordComponentMessage", () => {
   const registerMock = vi.mocked(registerDiscordComponentEntries);
 
@@ -115,6 +120,66 @@ describe("sendDiscordComponentMessage", () => {
     const args = registerMock.mock.calls[0]?.[0];
     expect(args?.messageId).toBe("msg1");
     expect(args?.entries[0]?.sessionKey).toBe("agent:main:discord:channel:chan-1");
+  });
+
+  it("downgrades text-only component media sends to classic Discord attachments", async () => {
+    const { rest, postMock, getMock } = makeDiscordRest();
+    getMock.mockResolvedValueOnce({
+      type: ChannelType.GuildText,
+      id: "chan-1",
+    });
+    postMock.mockResolvedValueOnce({ id: "msg1", channel_id: "chan-1" });
+
+    await sendDiscordComponentMessage(
+      "channel:chan-1",
+      {
+        text: "Evening photo",
+        blocks: [{ type: "text", text: "Take a look" }],
+      },
+      {
+        rest,
+        token: "t",
+        mediaUrl: "file:///tmp/photo.jpg",
+      },
+    );
+
+    const body = postMock.mock.calls[0]?.[1]?.body as {
+      content?: string;
+      files?: Array<{ name?: string }>;
+      components?: Array<{ components?: Array<{ type?: number; file?: { url?: string } }> }>;
+    };
+    expect(body?.content).toBe("Evening photo\n\nTake a look");
+    expect(body?.files).toEqual([expect.objectContaining({ name: "photo.jpg" })]);
+    expect(body?.components).toBeUndefined();
+    expect(registerMock).not.toHaveBeenCalled();
+  });
+
+  it("auto-appends a file block for rich component media sends", async () => {
+    const { rest, postMock, getMock } = makeDiscordRest();
+    getMock.mockResolvedValueOnce({
+      type: ChannelType.GuildText,
+      id: "chan-1",
+    });
+    postMock.mockResolvedValueOnce({ id: "msg1", channel_id: "chan-1" });
+
+    await sendDiscordComponentMessage(
+      "channel:chan-1",
+      {
+        blocks: [{ type: "separator" }],
+      },
+      {
+        rest,
+        token: "t",
+        mediaUrl: "file:///tmp/photo.jpg",
+      },
+    );
+
+    const body = postMock.mock.calls[0]?.[1]?.body as {
+      components?: Array<{ components?: Array<{ type?: number }> }>;
+    };
+    const fileComponents =
+      body?.components?.[0]?.components?.filter((component) => component.type === 13) ?? [];
+    expect(fileComponents).toHaveLength(1);
   });
 
   it("registers a prebuilt component message against an edited message id", () => {

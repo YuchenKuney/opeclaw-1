@@ -305,9 +305,9 @@ export async function dispatchCronDelivery(
   let synthesizedText = params.synthesizedText;
   let deliveryPayloads = params.deliveryPayloads;
 
-  // Shared callers can treat a matching message-tool send as the completed
-  // delivery path. Cron-owned callers keep this false so direct cron delivery
-  // remains the only source of delivered state.
+  // When the agent already sent the final payload with the message tool to the
+  // resolved cron target, treat that as the completed delivery path and skip
+  // the runner's direct announce fallback.
   let delivered = skipMessagingToolDelivery;
   let deliveryAttempted = skipMessagingToolDelivery;
   const failDeliveryTarget = (error: string) =>

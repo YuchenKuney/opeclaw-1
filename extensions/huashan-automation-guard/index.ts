@@ -271,6 +271,21 @@ function looksLikeExplicitMediaResend(params: Record<string, unknown>): boolean 
   return false;
 }
 
+function hasExplicitMessageToolTarget(params: Record<string, unknown>): boolean {
+  const to = typeof params.to === "string" ? params.to.trim() : "";
+  if (to) {
+    return true;
+  }
+  const target = params.target;
+  if (typeof target === "string" && target.trim()) {
+    return true;
+  }
+  if (typeof target === "number" && Number.isFinite(target)) {
+    return true;
+  }
+  return false;
+}
+
 function normalizeMessageToolParams(
   params: Record<string, unknown>,
 ): Record<string, unknown> | undefined {
@@ -385,9 +400,9 @@ export default function register(api: OpenClawPluginApi) {
       if (action === "send" || action === "thread-reply") {
         const mediaPaths = extractMessageToolMediaPaths(paramsObj);
         if (mediaPaths.length > 0) {
-          if (looksLikeExplicitMediaResend(paramsObj)) {
+          if (looksLikeExplicitMediaResend(paramsObj) || hasExplicitMessageToolTarget(paramsObj)) {
             api.logger.debug?.(
-              `[huashan-automation-guard] allowing explicit media resend via message tool (${mediaPaths.length} file(s))`,
+              `[huashan-automation-guard] allowing explicit media send via message tool (${mediaPaths.length} file(s))`,
             );
           } else {
             // Block message tool calls that carry media files.

@@ -252,6 +252,39 @@ describe("huashan-automation-guard plugin", () => {
     });
   });
 
+  it("allows explicit targeted media sends to pass through", async () => {
+    register(api as any);
+
+    const result = await hooks.before_tool_call(
+      {
+        toolName: "message",
+        params: {
+          action: "send",
+          channel: "discord",
+          target: "1478088708250009683",
+          filePath: "/tmp/image.png",
+          components: {
+            text: "今天下厨做点好吃的～你什么时候忙完呀？等下要不要一起吃点🥰",
+          },
+        },
+      },
+      { toolName: "message" },
+    );
+
+    expect(result).toEqual({
+      params: {
+        action: "send",
+        channel: "discord",
+        target: "1478088708250009683",
+        to: "1478088708250009683",
+        filePath: "/tmp/image.png",
+        components: {
+          text: "今天下厨做点好吃的～你什么时候忙完呀？等下要不要一起吃点🥰",
+        },
+      },
+    });
+  });
+
   it("allows explicit media resend requests to pass through", async () => {
     register(api as any);
 
