@@ -419,7 +419,7 @@ async function sendDiscordMedia(
   text: string,
   mediaUrl: string,
   filename: string | undefined,
-  mediaLocalRoots?: readonly LocalMediaRoot[] | undefined,
+  mediaLocalRoots: readonly LocalMediaRoot[] | undefined,
   maxBytes: number | undefined,
   replyTo: string | undefined,
   request: DiscordRequest,
