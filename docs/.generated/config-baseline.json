@@ -48983,6 +48983,20 @@
       "hasChildren": false
     },
     {
+      "path": "plugins.entries.google.config.webSearch.baseUrl",
+      "kind": "plugin",
+      "type": "string",
+      "required": false,
+      "deprecated": false,
+      "sensitive": false,
+      "tags": [
+        "advanced"
+      ],
+      "label": "Gemini Search Base URL",
+      "help": "Base URL override (default: https://generativelanguage.googleapis.com/v1beta).",
+      "hasChildren": false
+    },
+    {
       "path": "plugins.entries.google.config.webSearch.model",
       "kind": "plugin",
       "type": "string",
@@ -57557,6 +57571,20 @@
       ],
       "label": "Grok Search API Key",
       "help": "xAI API key for Grok web search (fallback: XAI_API_KEY env var).",
+      "hasChildren": false
+    },
+    {
+      "path": "plugins.entries.xai.config.webSearch.baseUrl",
+      "kind": "plugin",
+      "type": "string",
+      "required": false,
+      "deprecated": false,
+      "sensitive": false,
+      "tags": [
+        "advanced"
+      ],
+      "label": "Grok Search Base URL",
+      "help": "Base URL override (default: https://api.x.ai/v1).",
       "hasChildren": false
     },
     {
