@@ -1,5 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { resolveDiscordRestFetch } from "./rest-fetch.js";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { globalFetchMock, proxyAgentSpy } = vi.hoisted(() => ({
   globalFetchMock: vi.fn(),
@@ -22,17 +21,15 @@ vi.mock("undici", () => {
   };
 });
 
+let resolveDiscordRestFetch: typeof import("./rest-fetch.js").resolveDiscordRestFetch;
+
 describe("resolveDiscordRestFetch", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    vi.stubGlobal("fetch", globalFetchMock);
+  beforeEach(async () => {
+    vi.resetModules();
+    ({ resolveDiscordRestFetch } = await import("./rest-fetch.js"));
   });
 
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
-  it("uses global fetch with dispatcher when a proxy URL is configured", async () => {
+  it("uses undici proxy fetch when a proxy URL is configured", async () => {
     const runtime = {
       log: vi.fn(),
       error: vi.fn(),

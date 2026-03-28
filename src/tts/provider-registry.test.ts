@@ -3,11 +3,6 @@ import type { OpenClawConfig } from "../config/config.js";
 import { createEmptyPluginRegistry } from "../plugins/registry-empty.js";
 import { resetPluginRuntimeStateForTest, setActivePluginRegistry } from "../plugins/runtime.js";
 import type { SpeechProviderPlugin } from "../plugins/types.js";
-import {
-  getSpeechProvider,
-  listSpeechProviders,
-  normalizeSpeechProviderId,
-} from "./provider-registry.js";
 
 const loadOpenClawPluginsMock = vi.fn();
 
@@ -15,6 +10,11 @@ vi.mock("../plugins/loader.js", () => ({
   loadOpenClawPlugins: (...args: Parameters<typeof loadOpenClawPluginsMock>) =>
     loadOpenClawPluginsMock(...args),
 }));
+
+let getSpeechProvider: typeof import("./provider-registry.js").getSpeechProvider;
+let listSpeechProviders: typeof import("./provider-registry.js").listSpeechProviders;
+let canonicalizeSpeechProviderId: typeof import("./provider-registry.js").canonicalizeSpeechProviderId;
+let normalizeSpeechProviderId: typeof import("./provider-registry.js").normalizeSpeechProviderId;
 
 function createSpeechProvider(id: string, aliases?: string[]): SpeechProviderPlugin {
   return {
@@ -32,10 +32,17 @@ function createSpeechProvider(id: string, aliases?: string[]): SpeechProviderPlu
 }
 
 describe("speech provider registry", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    vi.resetModules();
     resetPluginRuntimeStateForTest();
     loadOpenClawPluginsMock.mockReset();
     loadOpenClawPluginsMock.mockReturnValue(createEmptyPluginRegistry());
+    ({
+      getSpeechProvider,
+      listSpeechProviders,
+      canonicalizeSpeechProviderId,
+      normalizeSpeechProviderId,
+    } = await import("./provider-registry.js"));
   });
 
   afterEach(() => {
@@ -47,16 +54,16 @@ describe("speech provider registry", () => {
       ...createEmptyPluginRegistry(),
       speechProviders: [
         {
-          pluginId: "test-openai",
-          provider: createSpeechProvider("openai"),
+          pluginId: "test-demo-speech",
           source: "test",
+          provider: createSpeechProvider("demo-speech"),
         },
       ],
     });
 
     const providers = listSpeechProviders();
 
-    expect(providers.map((provider) => provider.id)).toEqual(["openai"]);
+    expect(providers.map((provider) => provider.id)).toEqual(["demo-speech"]);
     expect(loadOpenClawPluginsMock).not.toHaveBeenCalled();
   });
 
@@ -66,8 +73,8 @@ describe("speech provider registry", () => {
       speechProviders: [
         {
           pluginId: "test-microsoft",
-          provider: createSpeechProvider("microsoft", ["edge"]),
           source: "test",
+          provider: createSpeechProvider("microsoft", ["edge"]),
         },
       ],
     });
@@ -76,15 +83,37 @@ describe("speech provider registry", () => {
 
     expect(listSpeechProviders(cfg).map((provider) => provider.id)).toEqual(["microsoft"]);
     expect(getSpeechProvider("edge", cfg)?.id).toBe("microsoft");
-    expect(loadOpenClawPluginsMock).toHaveBeenCalledWith({ config: cfg });
+    expect(loadOpenClawPluginsMock).toHaveBeenCalledWith({
+      config: {
+        plugins: {
+          entries: {
+            elevenlabs: { enabled: true },
+            microsoft: { enabled: true },
+            openai: { enabled: true },
+          },
+        },
+      },
+    });
   });
 
   it("returns no providers when neither plugins nor active registry provide speech support", () => {
     expect(listSpeechProviders()).toEqual([]);
-    expect(getSpeechProvider("openai")).toBeUndefined();
+    expect(getSpeechProvider("demo-speech")).toBeUndefined();
   });
 
-  it("normalizes the legacy edge alias to microsoft", () => {
-    expect(normalizeSpeechProviderId("edge")).toBe("microsoft");
+  it("canonicalizes the legacy edge alias to microsoft", () => {
+    setActivePluginRegistry({
+      ...createEmptyPluginRegistry(),
+      speechProviders: [
+        {
+          pluginId: "test-microsoft",
+          source: "test",
+          provider: createSpeechProvider("microsoft", ["edge"]),
+        },
+      ],
+    });
+
+    expect(normalizeSpeechProviderId("edge")).toBe("edge");
+    expect(canonicalizeSpeechProviderId("edge")).toBe("microsoft");
   });
 });

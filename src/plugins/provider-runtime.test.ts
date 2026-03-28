@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   expectAugmentedCodexCatalog,
   expectCodexBuiltInSuppression,
@@ -7,40 +7,33 @@ import {
 import type { ProviderPlugin, ProviderRuntimeModel } from "./types.js";
 
 type ResolvePluginProviders = typeof import("./providers.runtime.js").resolvePluginProviders;
-type ResolveNonBundledProviderPluginIds =
-  typeof import("./providers.js").resolveNonBundledProviderPluginIds;
+type ResolveCatalogHookProviderPluginIds =
+  typeof import("./providers.js").resolveCatalogHookProviderPluginIds;
 type ResolveOwningPluginIdsForProvider =
   typeof import("./providers.js").resolveOwningPluginIdsForProvider;
 
 const resolvePluginProvidersMock = vi.fn<ResolvePluginProviders>((_) => [] as ProviderPlugin[]);
-const resolveNonBundledProviderPluginIdsMock = vi.fn<ResolveNonBundledProviderPluginIds>(
+const resolveCatalogHookProviderPluginIdsMock = vi.fn<ResolveCatalogHookProviderPluginIds>(
   (_) => [] as string[],
 );
 const resolveOwningPluginIdsForProviderMock = vi.fn<ResolveOwningPluginIdsForProvider>(
   (_) => undefined as string[] | undefined,
 );
 
-vi.mock("./providers.js", () => ({
-  resolveNonBundledProviderPluginIds: (params: unknown) =>
-    resolveNonBundledProviderPluginIdsMock(params as never),
-  resolveOwningPluginIdsForProvider: (params: unknown) =>
-    resolveOwningPluginIdsForProviderMock(params as never),
-}));
-
-vi.mock("./providers.runtime.js", () => ({
-  resolvePluginProviders: (params: unknown) => resolvePluginProvidersMock(params as never),
-}));
-
 let augmentModelCatalogWithProviderPlugins: typeof import("./provider-runtime.js").augmentModelCatalogWithProviderPlugins;
 let buildProviderAuthDoctorHintWithPlugin: typeof import("./provider-runtime.js").buildProviderAuthDoctorHintWithPlugin;
 let buildProviderMissingAuthMessageWithPlugin: typeof import("./provider-runtime.js").buildProviderMissingAuthMessageWithPlugin;
+let buildProviderUnknownModelHintWithPlugin: typeof import("./provider-runtime.js").buildProviderUnknownModelHintWithPlugin;
 let formatProviderAuthProfileApiKeyWithPlugin: typeof import("./provider-runtime.js").formatProviderAuthProfileApiKeyWithPlugin;
 let prepareProviderExtraParams: typeof import("./provider-runtime.js").prepareProviderExtraParams;
+let resolveProviderStreamFn: typeof import("./provider-runtime.js").resolveProviderStreamFn;
 let resolveProviderCacheTtlEligibility: typeof import("./provider-runtime.js").resolveProviderCacheTtlEligibility;
 let resolveProviderBinaryThinking: typeof import("./provider-runtime.js").resolveProviderBinaryThinking;
 let resolveProviderBuiltInModelSuppression: typeof import("./provider-runtime.js").resolveProviderBuiltInModelSuppression;
+let createProviderEmbeddingProvider: typeof import("./provider-runtime.js").createProviderEmbeddingProvider;
 let resolveProviderDefaultThinkingLevel: typeof import("./provider-runtime.js").resolveProviderDefaultThinkingLevel;
 let resolveProviderModernModelRef: typeof import("./provider-runtime.js").resolveProviderModernModelRef;
+let resolveProviderSyntheticAuthWithPlugin: typeof import("./provider-runtime.js").resolveProviderSyntheticAuthWithPlugin;
 let resolveProviderUsageSnapshotWithPlugin: typeof import("./provider-runtime.js").resolveProviderUsageSnapshotWithPlugin;
 let resolveProviderCapabilitiesWithPlugin: typeof import("./provider-runtime.js").resolveProviderCapabilitiesWithPlugin;
 let resolveProviderUsageAuthWithPlugin: typeof import("./provider-runtime.js").resolveProviderUsageAuthWithPlugin;
@@ -66,20 +59,108 @@ const MODEL: ProviderRuntimeModel = {
   contextWindow: 128_000,
   maxTokens: 8_192,
 };
+const DEMO_PROVIDER_ID = "demo";
+
+function createOpenAiCatalogProviderPlugin(
+  overrides: Partial<ProviderPlugin> = {},
+): ProviderPlugin {
+  return {
+    id: "openai",
+    label: "OpenAI",
+    auth: [],
+    suppressBuiltInModel: ({ provider, modelId }) =>
+      (provider === "openai" || provider === "azure-openai-responses") &&
+      modelId === "gpt-5.3-codex-spark"
+        ? { suppress: true, errorMessage: "openai-codex/gpt-5.3-codex-spark" }
+        : undefined,
+    augmentModelCatalog: () => [
+      { provider: "openai", id: "gpt-5.4", name: "gpt-5.4" },
+      { provider: "openai", id: "gpt-5.4-pro", name: "gpt-5.4-pro" },
+      { provider: "openai", id: "gpt-5.4-mini", name: "gpt-5.4-mini" },
+      { provider: "openai", id: "gpt-5.4-nano", name: "gpt-5.4-nano" },
+      { provider: "openai-codex", id: "gpt-5.4", name: "gpt-5.4" },
+      {
+        provider: "openai-codex",
+        id: "gpt-5.3-codex-spark",
+        name: "gpt-5.3-codex-spark",
+      },
+    ],
+    ...overrides,
+  };
+}
+
+function expectProviderRuntimePluginLoad(params: {
+  provider: string;
+  expectedPluginId?: string;
+  expectedOnlyPluginIds?: string[];
+}) {
+  const plugin = resolveProviderRuntimePlugin({ provider: params.provider });
+
+  expect(plugin?.id).toBe(params.expectedPluginId);
+  expect(resolveOwningPluginIdsForProviderMock).toHaveBeenCalledWith(
+    expect.objectContaining({
+      provider: params.provider,
+    }),
+  );
+  if (params.expectedOnlyPluginIds) {
+    expect(resolvePluginProvidersMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        onlyPluginIds: params.expectedOnlyPluginIds,
+        bundledProviderAllowlistCompat: true,
+        bundledProviderVitestCompat: true,
+      }),
+    );
+  } else {
+    expect(resolvePluginProvidersMock).not.toHaveBeenCalled();
+  }
+}
+
+function createDemoRuntimeContext<TContext extends Record<string, unknown>>(
+  overrides: TContext,
+): TContext & { provider: string; modelId: string } {
+  return {
+    provider: DEMO_PROVIDER_ID,
+    modelId: MODEL.id,
+    ...overrides,
+  };
+}
+
+function createDemoResolvedModelContext<TContext extends Record<string, unknown>>(
+  overrides: TContext,
+): TContext & { provider: string; modelId: string; model: ProviderRuntimeModel } {
+  return createDemoRuntimeContext({
+    model: MODEL,
+    ...overrides,
+  });
+}
 
 describe("provider-runtime", () => {
-  beforeAll(async () => {
+  beforeEach(async () => {
+    vi.resetModules();
+    vi.doMock("./providers.js", () => ({
+      resolveCatalogHookProviderPluginIds: (params: unknown) =>
+        resolveCatalogHookProviderPluginIdsMock(params as never),
+      resolveOwningPluginIdsForProvider: (params: unknown) =>
+        resolveOwningPluginIdsForProviderMock(params as never),
+    }));
+    vi.doMock("./providers.runtime.js", () => ({
+      resolvePluginProviders: (params: unknown) => resolvePluginProvidersMock(params as never),
+    }));
     ({
       augmentModelCatalogWithProviderPlugins,
       buildProviderAuthDoctorHintWithPlugin,
       buildProviderMissingAuthMessageWithPlugin,
+      buildProviderUnknownModelHintWithPlugin,
       formatProviderAuthProfileApiKeyWithPlugin,
       prepareProviderExtraParams,
+      resolveProviderStreamFn,
       resolveProviderCacheTtlEligibility,
       resolveProviderBinaryThinking,
       resolveProviderBuiltInModelSuppression,
+      createProviderEmbeddingProvider,
       resolveProviderDefaultThinkingLevel,
       resolveProviderModernModelRef,
+      resolveProviderSyntheticAuthWithPlugin,
       resolveProviderUsageSnapshotWithPlugin,
       resolveProviderCapabilitiesWithPlugin,
       resolveProviderUsageAuthWithPlugin,
@@ -93,14 +174,11 @@ describe("provider-runtime", () => {
       runProviderDynamicModel,
       wrapProviderStreamFn,
     } = await import("./provider-runtime.js"));
-  });
-
-  beforeEach(() => {
     resetProviderRuntimeHookCacheForTest();
     resolvePluginProvidersMock.mockReset();
     resolvePluginProvidersMock.mockReturnValue([]);
-    resolveNonBundledProviderPluginIdsMock.mockReset();
-    resolveNonBundledProviderPluginIdsMock.mockReturnValue([]);
+    resolveCatalogHookProviderPluginIdsMock.mockReset();
+    resolveCatalogHookProviderPluginIdsMock.mockReturnValue([]);
     resolveOwningPluginIdsForProviderMock.mockReset();
     resolveOwningPluginIdsForProviderMock.mockReturnValue(undefined);
   });
@@ -116,36 +194,21 @@ describe("provider-runtime", () => {
       },
     ]);
 
-    const plugin = resolveProviderRuntimePlugin({ provider: "Open Router" });
-
-    expect(plugin?.id).toBe("openrouter");
-    expect(resolveOwningPluginIdsForProviderMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        provider: "Open Router",
-      }),
-    );
-    expect(resolvePluginProvidersMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        onlyPluginIds: ["openrouter"],
-        bundledProviderAllowlistCompat: true,
-        bundledProviderVitestCompat: true,
-      }),
-    );
+    expectProviderRuntimePluginLoad({
+      provider: "Open Router",
+      expectedPluginId: "openrouter",
+      expectedOnlyPluginIds: ["openrouter"],
+    });
   });
 
   it("skips plugin loading when the provider has no owning plugin", () => {
-    const plugin = resolveProviderRuntimePlugin({ provider: "anthropic" });
-
-    expect(plugin).toBeUndefined();
-    expect(resolveOwningPluginIdsForProviderMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        provider: "anthropic",
-      }),
-    );
-    expect(resolvePluginProvidersMock).not.toHaveBeenCalled();
+    expectProviderRuntimePluginLoad({
+      provider: "anthropic",
+    });
   });
 
   it("dispatches runtime hooks for the matched provider", async () => {
+    resolveCatalogHookProviderPluginIdsMock.mockReturnValue(["openai"]);
     resolveOwningPluginIdsForProviderMock.mockImplementation((params) => {
       if (params.provider === "demo") {
         return ["demo"];
@@ -156,6 +219,22 @@ describe("provider-runtime", () => {
       return undefined;
     });
     const prepareDynamicModel = vi.fn(async () => undefined);
+    const createStreamFn = vi.fn(() => vi.fn());
+    const createEmbeddingProvider = vi.fn(async () => ({
+      id: "demo",
+      model: "demo-embed",
+      embedQuery: async () => [1, 0, 0],
+      embedBatch: async () => [[1, 0, 0]],
+      client: { token: "embed-token" },
+    }));
+    const resolveSyntheticAuth = vi.fn(() => ({
+      apiKey: "demo-local",
+      source: "models.providers.demo (synthetic local key)",
+      mode: "api-key" as const,
+    }));
+    const buildUnknownModelHint = vi.fn(
+      ({ modelId }: { modelId: string }) => `Use demo setup for ${modelId}`,
+    );
     const prepareRuntimeAuth = vi.fn(async () => ({
       apiKey: "runtime-token",
       baseUrl: "https://runtime.example.com/v1",
@@ -177,7 +256,7 @@ describe("provider-runtime", () => {
     resolvePluginProvidersMock.mockImplementation((_params: unknown) => {
       return [
         {
-          id: "demo",
+          id: DEMO_PROVIDER_ID,
           label: "Demo",
           auth: [],
           resolveDynamicModel: () => MODEL,
@@ -189,7 +268,13 @@ describe("provider-runtime", () => {
             ...extraParams,
             transport: "auto",
           }),
-          wrapStreamFn: ({ streamFn }) => streamFn,
+          createStreamFn,
+          wrapStreamFn: ({ streamFn, model }) => {
+            expect(model).toMatchObject(MODEL);
+            return streamFn;
+          },
+          createEmbeddingProvider,
+          resolveSyntheticAuth,
           normalizeResolvedModel: ({ model }) => ({
             ...model,
             api: "openai-codex-responses",
@@ -209,52 +294,34 @@ describe("provider-runtime", () => {
           isModernModelRef: ({ modelId }) => modelId.startsWith("gpt-5"),
         },
         {
-          id: "openai",
-          label: "OpenAI",
-          auth: [],
-          buildMissingAuthMessage: () =>
-            'No API key found for provider "openai". Use openai-codex/gpt-5.4.',
-          suppressBuiltInModel: ({ provider, modelId }) =>
-            provider === "azure-openai-responses" && modelId === "gpt-5.3-codex-spark"
-              ? { suppress: true, errorMessage: "openai-codex/gpt-5.3-codex-spark" }
-              : undefined,
-          augmentModelCatalog: () => [
-            { provider: "openai", id: "gpt-5.4", name: "gpt-5.4" },
-            { provider: "openai", id: "gpt-5.4-pro", name: "gpt-5.4-pro" },
-            { provider: "openai-codex", id: "gpt-5.4", name: "gpt-5.4" },
-            {
-              provider: "openai-codex",
-              id: "gpt-5.3-codex-spark",
-              name: "gpt-5.3-codex-spark",
-            },
-          ],
-        },
+          ...createOpenAiCatalogProviderPlugin({
+            buildMissingAuthMessage: () =>
+              'No API key found for provider "openai". Use openai-codex/gpt-5.4.',
+            buildUnknownModelHint,
+          }),
+        } as ProviderPlugin,
       ];
     });
 
     expect(
       runProviderDynamicModel({
-        provider: "demo",
-        context: {
-          provider: "demo",
-          modelId: MODEL.id,
+        provider: DEMO_PROVIDER_ID,
+        context: createDemoRuntimeContext({
           modelRegistry: { find: () => null } as never,
-        },
+        }),
       }),
     ).toMatchObject(MODEL);
 
     await prepareProviderDynamicModel({
-      provider: "demo",
-      context: {
-        provider: "demo",
-        modelId: MODEL.id,
+      provider: DEMO_PROVIDER_ID,
+      context: createDemoRuntimeContext({
         modelRegistry: { find: () => null } as never,
-      },
+      }),
     });
 
     expect(
       resolveProviderCapabilitiesWithPlugin({
-        provider: "demo",
+        provider: DEMO_PROVIDER_ID,
       }),
     ).toMatchObject({
       providerFamily: "openai",
@@ -262,12 +329,10 @@ describe("provider-runtime", () => {
 
     expect(
       prepareProviderExtraParams({
-        provider: "demo",
-        context: {
-          provider: "demo",
-          modelId: MODEL.id,
+        provider: DEMO_PROVIDER_ID,
+        context: createDemoRuntimeContext({
           extraParams: { temperature: 0.3 },
-        },
+        }),
       }),
     ).toMatchObject({
       temperature: 0.3,
@@ -275,24 +340,40 @@ describe("provider-runtime", () => {
     });
 
     expect(
-      wrapProviderStreamFn({
-        provider: "demo",
+      resolveProviderStreamFn({
+        provider: DEMO_PROVIDER_ID,
+        context: createDemoResolvedModelContext({}),
+      }),
+    ).toBeTypeOf("function");
+
+    await expect(
+      createProviderEmbeddingProvider({
+        provider: DEMO_PROVIDER_ID,
         context: {
-          provider: "demo",
-          modelId: MODEL.id,
-          streamFn: vi.fn(),
+          config: {} as never,
+          provider: DEMO_PROVIDER_ID,
+          model: "demo-embed",
         },
+      }),
+    ).resolves.toMatchObject({
+      id: "demo",
+      model: "demo-embed",
+      client: { token: "embed-token" },
+    });
+
+    expect(
+      wrapProviderStreamFn({
+        provider: DEMO_PROVIDER_ID,
+        context: createDemoResolvedModelContext({
+          streamFn: vi.fn(),
+        }),
       }),
     ).toBeTypeOf("function");
 
     expect(
       normalizeProviderResolvedModelWithPlugin({
-        provider: "demo",
-        context: {
-          provider: "demo",
-          modelId: MODEL.id,
-          model: MODEL,
-        },
+        provider: DEMO_PROVIDER_ID,
+        context: createDemoResolvedModelContext({}),
       }),
     ).toMatchObject({
       ...MODEL,
@@ -301,16 +382,13 @@ describe("provider-runtime", () => {
 
     await expect(
       prepareProviderRuntimeAuth({
-        provider: "demo",
+        provider: DEMO_PROVIDER_ID,
         env: process.env,
-        context: {
+        context: createDemoResolvedModelContext({
           env: process.env,
-          provider: "demo",
-          modelId: MODEL.id,
-          model: MODEL,
           apiKey: "source-token",
           authMode: "api-key",
-        },
+        }),
       }),
     ).resolves.toMatchObject({
       apiKey: "runtime-token",
@@ -320,10 +398,10 @@ describe("provider-runtime", () => {
 
     expect(
       formatProviderAuthProfileApiKeyWithPlugin({
-        provider: "demo",
+        provider: DEMO_PROVIDER_ID,
         context: {
           type: "oauth",
-          provider: "demo",
+          provider: DEMO_PROVIDER_ID,
           access: "oauth-access",
           refresh: "oauth-refresh",
           expires: Date.now() + 60_000,
@@ -333,10 +411,10 @@ describe("provider-runtime", () => {
 
     await expect(
       refreshProviderOAuthCredentialWithPlugin({
-        provider: "demo",
+        provider: DEMO_PROVIDER_ID,
         context: {
           type: "oauth",
-          provider: "demo",
+          provider: DEMO_PROVIDER_ID,
           access: "oauth-access",
           refresh: "oauth-refresh",
           expires: Date.now() + 60_000,
@@ -348,9 +426,9 @@ describe("provider-runtime", () => {
 
     await expect(
       buildProviderAuthDoctorHintWithPlugin({
-        provider: "demo",
+        provider: DEMO_PROVIDER_ID,
         context: {
-          provider: "demo",
+          provider: DEMO_PROVIDER_ID,
           profileId: "demo:default",
           store: { version: 1, profiles: {} },
         },
@@ -359,12 +437,12 @@ describe("provider-runtime", () => {
 
     await expect(
       resolveProviderUsageAuthWithPlugin({
-        provider: "demo",
+        provider: DEMO_PROVIDER_ID,
         env: process.env,
         context: {
           config: {} as never,
           env: process.env,
-          provider: "demo",
+          provider: DEMO_PROVIDER_ID,
           resolveApiKeyFromConfigAndStore: () => "source-token",
           resolveOAuthToken: async () => null,
         },
@@ -376,12 +454,12 @@ describe("provider-runtime", () => {
 
     await expect(
       resolveProviderUsageSnapshotWithPlugin({
-        provider: "demo",
+        provider: DEMO_PROVIDER_ID,
         env: process.env,
         context: {
           config: {} as never,
           env: process.env,
-          provider: "demo",
+          provider: DEMO_PROVIDER_ID,
           token: "usage-token",
           timeoutMs: 5_000,
           fetchFn: vi.fn() as never,
@@ -394,9 +472,9 @@ describe("provider-runtime", () => {
 
     expect(
       resolveProviderCacheTtlEligibility({
-        provider: "demo",
+        provider: DEMO_PROVIDER_ID,
         context: {
-          provider: "demo",
+          provider: DEMO_PROVIDER_ID,
           modelId: "anthropic/claude-sonnet-4-5",
         },
       }),
@@ -404,9 +482,9 @@ describe("provider-runtime", () => {
 
     expect(
       resolveProviderBinaryThinking({
-        provider: "demo",
+        provider: DEMO_PROVIDER_ID,
         context: {
-          provider: "demo",
+          provider: DEMO_PROVIDER_ID,
           modelId: "glm-5",
         },
       }),
@@ -414,9 +492,9 @@ describe("provider-runtime", () => {
 
     expect(
       resolveProviderXHighThinking({
-        provider: "demo",
+        provider: DEMO_PROVIDER_ID,
         context: {
-          provider: "demo",
+          provider: DEMO_PROVIDER_ID,
           modelId: "gpt-5.4",
         },
       }),
@@ -424,9 +502,9 @@ describe("provider-runtime", () => {
 
     expect(
       resolveProviderDefaultThinkingLevel({
-        provider: "demo",
+        provider: DEMO_PROVIDER_ID,
         context: {
-          provider: "demo",
+          provider: DEMO_PROVIDER_ID,
           modelId: "gpt-5.4",
           reasoning: true,
         },
@@ -435,13 +513,43 @@ describe("provider-runtime", () => {
 
     expect(
       resolveProviderModernModelRef({
-        provider: "demo",
+        provider: DEMO_PROVIDER_ID,
         context: {
-          provider: "demo",
+          provider: DEMO_PROVIDER_ID,
           modelId: "gpt-5.4",
         },
       }),
     ).toBe(true);
+
+    expect(
+      resolveProviderSyntheticAuthWithPlugin({
+        provider: DEMO_PROVIDER_ID,
+        context: {
+          provider: DEMO_PROVIDER_ID,
+          providerConfig: {
+            api: "openai-completions",
+            baseUrl: "http://localhost:11434",
+            models: [],
+          },
+        },
+      }),
+    ).toEqual({
+      apiKey: "demo-local",
+      source: "models.providers.demo (synthetic local key)",
+      mode: "api-key",
+    });
+
+    expect(
+      buildProviderUnknownModelHintWithPlugin({
+        provider: "openai",
+        env: process.env,
+        context: {
+          env: process.env,
+          provider: "openai",
+          modelId: "gpt-5.4",
+        },
+      }),
+    ).toBe("Use demo setup for gpt-5.4");
 
     expectCodexMissingAuthHint(buildProviderMissingAuthMessageWithPlugin);
     expectCodexBuiltInSuppression(resolveProviderBuiltInModelSuppression);
@@ -449,12 +557,23 @@ describe("provider-runtime", () => {
 
     expect(prepareDynamicModel).toHaveBeenCalledTimes(1);
     expect(refreshOAuth).toHaveBeenCalledTimes(1);
+    expect(resolveSyntheticAuth).toHaveBeenCalledTimes(1);
+    expect(buildUnknownModelHint).toHaveBeenCalledTimes(1);
     expect(prepareRuntimeAuth).toHaveBeenCalledTimes(1);
     expect(resolveUsageAuth).toHaveBeenCalledTimes(1);
     expect(fetchUsageSnapshot).toHaveBeenCalledTimes(1);
   });
 
-  it("resolves bundled catalog hooks without loading provider plugins", async () => {
+  it("resolves bundled catalog hooks through provider plugins", async () => {
+    resolveCatalogHookProviderPluginIdsMock.mockReturnValue(["openai"]);
+    resolvePluginProvidersMock.mockImplementation((params?: { onlyPluginIds?: string[] }) => {
+      const onlyPluginIds = params?.onlyPluginIds;
+      if (!onlyPluginIds || !onlyPluginIds.includes("openai")) {
+        return [];
+      }
+      return [createOpenAiCatalogProviderPlugin()];
+    });
+
     expect(
       resolveProviderBuiltInModelSuppression({
         env: process.env,
@@ -478,7 +597,7 @@ describe("provider-runtime", () => {
             { provider: "openai", id: "gpt-5.2-pro", name: "GPT-5.2 Pro" },
             { provider: "openai", id: "gpt-5-mini", name: "GPT-5 mini" },
             { provider: "openai", id: "gpt-5-nano", name: "GPT-5 nano" },
-            { provider: "openai-codex", id: "gpt-5.3-codex", name: "GPT-5.3 Codex" },
+            { provider: "openai-codex", id: "gpt-5.4", name: "GPT-5.4" },
           ],
         },
       }),
@@ -495,6 +614,12 @@ describe("provider-runtime", () => {
       },
     ]);
 
-    expect(resolvePluginProvidersMock).not.toHaveBeenCalled();
+    expect(resolvePluginProvidersMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        onlyPluginIds: ["openai"],
+        activate: false,
+        cache: false,
+      }),
+    );
   });
 });

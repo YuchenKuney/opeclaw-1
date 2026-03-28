@@ -47,7 +47,7 @@ describe("googlechat message actions", () => {
     ]);
 
     expect(googlechatMessageActions.describeMessageTool?.({ cfg: {} as never })).toEqual({
-      actions: ["send", "react", "reactions"],
+      actions: ["send", "upload-file", "react", "reactions"],
     });
   });
 
@@ -77,7 +77,10 @@ describe("googlechat message actions", () => {
       messageName: "spaces/AAA/messages/msg-1",
     });
 
-    const result = await googlechatMessageActions.handleAction!({
+    if (!googlechatMessageActions.handleAction) {
+      throw new Error("Expected googlechatMessageActions.handleAction to be defined");
+    }
+    const result = await googlechatMessageActions.handleAction({
       action: "send",
       params: {
         to: "spaces/AAA",
@@ -115,6 +118,77 @@ describe("googlechat message actions", () => {
     });
   });
 
+  it("routes upload-file through the same attachment upload path with filename override", async () => {
+    const { googlechatMessageActions } = await import("./actions.js");
+
+    resolveGoogleChatAccount.mockReturnValue({
+      credentialSource: "service-account",
+      config: { mediaMaxMb: 5 },
+    });
+    resolveGoogleChatOutboundSpace.mockResolvedValue("spaces/BBB");
+    const loadWebMedia = vi.fn(async () => ({
+      buffer: Buffer.from("local-bytes"),
+      fileName: "local.txt",
+      contentType: "text/plain",
+    }));
+    getGoogleChatRuntime.mockReturnValue({
+      channel: {
+        media: {
+          fetchRemoteMedia: vi.fn(),
+        },
+      },
+      media: {
+        loadWebMedia,
+      },
+    });
+    uploadGoogleChatAttachment.mockResolvedValue({
+      attachmentUploadToken: "token-2",
+    });
+    sendGoogleChatMessage.mockResolvedValue({
+      messageName: "spaces/BBB/messages/msg-2",
+    });
+
+    if (!googlechatMessageActions.handleAction) {
+      throw new Error("Expected googlechatMessageActions.handleAction to be defined");
+    }
+    const result = await googlechatMessageActions.handleAction({
+      action: "upload-file",
+      params: {
+        to: "spaces/BBB",
+        path: "/tmp/local.txt",
+        message: "notes",
+        filename: "renamed.txt",
+      },
+      cfg: {},
+      accountId: "default",
+      mediaLocalRoots: ["/tmp"],
+    } as never);
+
+    expect(loadWebMedia).toHaveBeenCalledWith(
+      "/tmp/local.txt",
+      expect.objectContaining({ localRoots: ["/tmp"] }),
+    );
+    expect(uploadGoogleChatAttachment).toHaveBeenCalledWith(
+      expect.objectContaining({
+        space: "spaces/BBB",
+        filename: "renamed.txt",
+      }),
+    );
+    expect(sendGoogleChatMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        space: "spaces/BBB",
+        text: "notes",
+        attachments: [{ attachmentUploadToken: "token-2", contentName: "renamed.txt" }],
+      }),
+    );
+    expect(result).toMatchObject({
+      details: {
+        ok: true,
+        to: "spaces/BBB",
+      },
+    });
+  });
+
   it("removes only matching app reactions on react remove", async () => {
     const { googlechatMessageActions } = await import("./actions.js");
 
@@ -140,7 +214,10 @@ describe("googlechat message actions", () => {
       },
     ]);
 
-    const result = await googlechatMessageActions.handleAction!({
+    if (!googlechatMessageActions.handleAction) {
+      throw new Error("Expected googlechatMessageActions.handleAction to be defined");
+    }
+    const result = await googlechatMessageActions.handleAction({
       action: "react",
       params: {
         messageId: "spaces/AAA/messages/msg-1",

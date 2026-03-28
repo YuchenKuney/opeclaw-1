@@ -1,39 +1,27 @@
 export {
   ANTHROPIC_VERTEX_DEFAULT_MODEL_ID,
   buildAnthropicVertexProvider,
-} from "../../extensions/anthropic-vertex/provider-catalog.js";
-export {
-  buildBytePlusCodingProvider,
-  buildBytePlusProvider,
-} from "../../extensions/byteplus/provider-catalog.js";
-export { buildKimiCodingProvider } from "../../extensions/kimi-coding/provider-catalog.js";
-export { buildKilocodeProvider } from "../../extensions/kilocode/provider-catalog.js";
-export {
-  buildMinimaxPortalProvider,
-  buildMinimaxProvider,
-} from "../../extensions/minimax/provider-catalog.js";
+} from "../plugin-sdk/anthropic-vertex.js";
+export { buildBytePlusCodingProvider, buildBytePlusProvider } from "../plugin-sdk/byteplus.js";
+export { buildDeepSeekProvider } from "../plugin-sdk/deepseek.js";
+export { buildKimiCodingProvider } from "../plugin-sdk/kimi-coding.js";
+export { buildKilocodeProvider } from "../plugin-sdk/kilocode.js";
+export { buildMinimaxPortalProvider, buildMinimaxProvider } from "../plugin-sdk/minimax.js";
 export {
   MODELSTUDIO_BASE_URL,
   MODELSTUDIO_DEFAULT_MODEL_ID,
   buildModelStudioProvider,
-} from "../../extensions/modelstudio/provider-catalog.js";
-export { buildMoonshotProvider } from "../../extensions/moonshot/provider-catalog.js";
-export { buildNvidiaProvider } from "../../extensions/nvidia/provider-catalog.js";
-export { buildOpenAICodexProvider } from "../../extensions/openai/openai-codex-catalog.js";
-export { buildOpenrouterProvider } from "../../extensions/openrouter/provider-catalog.js";
+} from "../plugin-sdk/modelstudio.js";
+export { buildMoonshotProvider } from "../plugin-sdk/moonshot.js";
+export { buildNvidiaProvider } from "../plugin-sdk/nvidia.js";
+export { buildOpenAICodexProvider } from "../plugin-sdk/openai.js";
+export { buildOpenrouterProvider } from "../plugin-sdk/openrouter.js";
 export {
   QIANFAN_BASE_URL,
   QIANFAN_DEFAULT_MODEL_ID,
   buildQianfanProvider,
-} from "../../extensions/qianfan/provider-catalog.js";
-export { buildQwenPortalProvider } from "../../extensions/qwen-portal-auth/provider-catalog.js";
-export { buildSyntheticProvider } from "../../extensions/synthetic/provider-catalog.js";
-export { buildTogetherProvider } from "../../extensions/together/provider-catalog.js";
-export {
-  buildDoubaoCodingProvider,
-  buildDoubaoProvider,
-} from "../../extensions/volcengine/provider-catalog.js";
-export {
-  XIAOMI_DEFAULT_MODEL_ID,
-  buildXiaomiProvider,
-} from "../../extensions/xiaomi/provider-catalog.js";
+} from "../plugin-sdk/qianfan.js";
+export { buildSyntheticProvider } from "../plugin-sdk/synthetic.js";
+export { buildTogetherProvider } from "../plugin-sdk/together.js";
+export { buildDoubaoCodingProvider, buildDoubaoProvider } from "../plugin-sdk/volcengine.js";
+export { XIAOMI_DEFAULT_MODEL_ID, buildXiaomiProvider } from "../plugin-sdk/xiaomi.js";
