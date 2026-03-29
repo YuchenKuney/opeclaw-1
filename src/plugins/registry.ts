@@ -973,12 +973,8 @@ export function createPluginRegistry(registryParams: PluginRegistryParams) {
       logger: normalizeLogger(registryParams.logger),
       resolvePath: (input: string) => resolveUserPath(input),
       handlers: {
-        ...(registrationMode === "full"
+        ...(registrationMode === "full" || registrationMode === "provider-only"
           ? {
-              registerTool: (tool, opts) => registerTool(record, tool, opts),
-              registerHook: (events, handler, opts) =>
-                registerHook(record, events, handler, opts, params.config),
-              registerHttpRoute: (routeParams) => registerHttpRoute(record, routeParams),
               registerProvider: (provider) => registerProvider(record, provider),
               registerSpeechProvider: (provider) => registerSpeechProvider(record, provider),
               registerMediaUnderstandingProvider: (provider) =>
@@ -986,6 +982,14 @@ export function createPluginRegistry(registryParams: PluginRegistryParams) {
               registerImageGenerationProvider: (provider) =>
                 registerImageGenerationProvider(record, provider),
               registerWebSearchProvider: (provider) => registerWebSearchProvider(record, provider),
+            }
+          : {}),
+        ...(registrationMode === "full"
+          ? {
+              registerTool: (tool, opts) => registerTool(record, tool, opts),
+              registerHook: (events, handler, opts) =>
+                registerHook(record, events, handler, opts, params.config),
+              registerHttpRoute: (routeParams) => registerHttpRoute(record, routeParams),
               registerGatewayMethod: (method, handler, opts) =>
                 registerGatewayMethod(record, method, handler, opts),
               registerCli: (registrar, opts) => registerCli(record, registrar, opts),
@@ -1097,7 +1101,10 @@ export function createPluginRegistry(registryParams: PluginRegistryParams) {
                 registerTypedHook(record, hookName, handler, opts, params.hookPolicy),
             }
           : {}),
-        registerChannel: (registration) => registerChannel(record, registration, registrationMode),
+        registerChannel:
+          registrationMode === "provider-only"
+            ? () => {}
+            : (registration) => registerChannel(record, registration, registrationMode),
       },
     });
   };
