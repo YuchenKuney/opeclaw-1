@@ -1,9 +1,9 @@
 import { EventEmitter } from "node:events";
+import type { Client } from "@buape/carbon";
 import type { GatewayPlugin } from "@buape/carbon/gateway";
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import type { RuntimeEnv } from "../../../../src/runtime.js";
 import type { WaitForDiscordGatewayStopParams } from "../monitor.gateway.js";
-import type { MutableDiscordGateway } from "./gateway-handle.js";
 import type { DiscordGatewayEvent } from "./gateway-supervisor.js";
 
 type LifecycleParams = Parameters<
@@ -118,6 +118,9 @@ describe("runDiscordGatewayLifecycle", () => {
       error: runtimeError,
       exit: runtimeExit,
     };
+    const client = {
+      getPlugin: vi.fn((name: string) => (name === "gateway" ? gateway : undefined)),
+    } as unknown as Client;
     return {
       start,
       stop,
@@ -128,7 +131,7 @@ describe("runDiscordGatewayLifecycle", () => {
       statusSink,
       lifecycleParams: {
         accountId: params?.accountId ?? "default",
-        gateway: gateway as unknown as MutableDiscordGateway,
+        client,
         runtime,
         isDisallowedIntentsError: params?.isDisallowedIntentsError ?? (() => false),
         voiceManager: null,
@@ -291,6 +294,40 @@ describe("runDiscordGatewayLifecycle", () => {
       lastDisconnect: null,
     });
     expect(connectedCall[0].lastConnectedAt).toBeTypeOf("number");
+  });
+
+  it("refreshes lastEventAt from gateway metrics while connected", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-03-26T10:00:00.000Z"));
+      const { runDiscordGatewayLifecycle } = await import("./provider.lifecycle.js");
+      const { emitter, gateway } = createGatewayHarness();
+      gateway.isConnected = true;
+      getDiscordGatewayEmitterMock.mockReturnValueOnce(emitter);
+
+      let resolveWait: (() => void) | undefined;
+      waitForDiscordGatewayStopMock.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveWait = resolve;
+          }),
+      );
+
+      const { lifecycleParams, statusSink } = createLifecycleHarness({ gateway });
+      const lifecyclePromise = runDiscordGatewayLifecycle(lifecycleParams);
+      await Promise.resolve();
+      statusSink.mockClear();
+
+      vi.setSystemTime(new Date("2026-03-26T10:01:00.000Z"));
+      emitter.emit("metrics", { latency: 42 });
+
+      expect(statusSink).toHaveBeenCalledWith({ lastEventAt: Date.now() });
+
+      resolveWait?.();
+      await expect(lifecyclePromise).resolves.toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("forces a fresh reconnect when startup never reaches READY, then recovers", async () => {
@@ -920,5 +957,6 @@ describe("runDiscordGatewayLifecycle", () => {
     // guarded by !lifecycleStopping to avoid contradicting the abort.
     const connectedTrue = statusUpdates.find((s) => s.connected === true);
     expect(connectedTrue).toBeUndefined();
+    expect(gateway.options.reconnect).toEqual({ maxAttempts: 3 });
   });
 });
