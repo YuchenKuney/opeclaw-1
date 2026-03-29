@@ -4,9 +4,11 @@ import type { OpenClawConfig } from "../config/config.js";
 import { resolveBrewExecutable } from "../infra/brew.js";
 import { getGlobalHookRunner } from "../plugins/hook-runner-global.js";
 import { createBeforeInstallHookPayload } from "../plugins/install-policy-context.js";
+import type { PluginHookBeforeInstallBuiltinScan } from "../plugins/types.js";
 import { runCommandWithTimeout, type CommandOptions } from "../process/exec.js";
-import { scanDirectoryWithSummary } from "../security/skill-scanner.js";
+import { scanDirectoryWithSummary, type SkillScanSummary } from "../security/skill-scanner.js";
 import { resolveUserPath } from "../utils.js";
+import { enforceManagedScanPolicy } from "./skills-hub/managed.js";
 import { installDownloadSpec } from "./skills-install-download.js";
 import { formatInstallFailureMessage } from "./skills-install-output.js";
 import {
@@ -24,6 +26,7 @@ export type SkillInstallRequest = {
   installId: string;
   timeoutMs?: number;
   config?: OpenClawConfig;
+  force?: boolean;
 };
 
 export type SkillInstallResult = {
@@ -57,44 +60,54 @@ function formatScanFindingDetail(
   return `${finding.message} (${filePath}:${finding.line})`;
 }
 
-type SkillScanFinding = {
-  ruleId: string;
-  severity: "info" | "warn" | "critical";
-  file: string;
-  line: number;
-  message: string;
-};
+function skillScanSummaryToBuiltinScan(
+  summary: SkillScanSummary,
+  status: "ok" | "error",
+  error?: string,
+): PluginHookBeforeInstallBuiltinScan {
+  return {
+    status,
+    scannedFiles: summary.scannedFiles,
+    critical: summary.critical,
+    warn: summary.warn,
+    info: summary.info,
+    findings: summary.findings.map((finding) => ({
+      ruleId: finding.ruleId,
+      severity: finding.severity,
+      file: finding.file,
+      line: finding.line,
+      message: finding.message,
+    })),
+    ...(error ? { error } : {}),
+  };
+}
 
-type SkillBuiltinScan = {
-  status: "ok" | "error";
-  scannedFiles: number;
-  critical: number;
-  warn: number;
-  info: number;
-  findings: SkillScanFinding[];
-  error?: string;
-};
-
-type SkillScanResult = {
+async function collectSkillInstallScanWarnings(params: {
+  entry: SkillEntry;
+  force?: boolean;
+}): Promise<{
   warnings: string[];
-  builtinScan: SkillBuiltinScan;
-};
-
-async function collectSkillInstallScanWarnings(entry: SkillEntry): Promise<SkillScanResult> {
+  builtinScan: PluginHookBeforeInstallBuiltinScan;
+  blockedMessage?: string;
+}> {
   const warnings: string[] = [];
-  const skillName = entry.skill.name;
-  const skillDir = path.resolve(entry.skill.baseDir);
+  const skillName = params.entry.skill.name;
+  const skillDir = path.resolve(params.entry.skill.baseDir);
 
   try {
     const summary = await scanDirectoryWithSummary(skillDir);
-    const builtinScan: SkillBuiltinScan = {
-      status: "ok",
-      scannedFiles: summary.scannedFiles,
-      critical: summary.critical,
-      warn: summary.warn,
-      info: summary.info,
-      findings: summary.findings,
-    };
+    const builtinScan = skillScanSummaryToBuiltinScan(summary, "ok");
+
+    if (params.entry.skill.sourceInfo?.source === "openclaw-managed") {
+      const policy = enforceManagedScanPolicy({
+        summary,
+        skillName,
+        force: Boolean(params.force),
+      });
+      if (!policy.ok) {
+        return { warnings, builtinScan, blockedMessage: policy.message };
+      }
+    }
     if (summary.critical > 0) {
       const criticalDetails = summary.findings
         .filter((finding) => finding.severity === "critical")
@@ -501,8 +514,18 @@ export async function installSkill(params: SkillInstallRequest): Promise<SkillIn
   }
 
   const spec = findInstallSpec(entry, params.installId);
-  const scanResult = await collectSkillInstallScanWarnings(entry);
+  const scanResult = await collectSkillInstallScanWarnings({ entry, force: params.force });
   const warnings = scanResult.warnings;
+  if (scanResult.blockedMessage) {
+    return {
+      ok: false,
+      message: scanResult.blockedMessage,
+      stdout: "",
+      stderr: "",
+      code: null,
+      warnings,
+    };
+  }
   const skillSource = entry.skill.sourceInfo?.source?.trim() || "unknown";
 
   // Run before_install so external scanners can augment findings or block installs.
