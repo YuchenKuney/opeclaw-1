@@ -7,6 +7,7 @@ import { createBeforeInstallHookPayload } from "../plugins/install-policy-contex
 import { runCommandWithTimeout, type CommandOptions } from "../process/exec.js";
 import { scanDirectoryWithSummary } from "../security/skill-scanner.js";
 import { resolveUserPath } from "../utils.js";
+import { enforceManagedScanPolicy } from "./skills-hub/managed.js";
 import { installDownloadSpec } from "./skills-install-download.js";
 import { formatInstallFailureMessage } from "./skills-install-output.js";
 import {
@@ -24,6 +25,7 @@ export type SkillInstallRequest = {
   installId: string;
   timeoutMs?: number;
   config?: OpenClawConfig;
+  force?: boolean;
 };
 
 export type SkillInstallResult = {
@@ -78,12 +80,16 @@ type SkillBuiltinScan = {
 type SkillScanResult = {
   warnings: string[];
   builtinScan: SkillBuiltinScan;
+  blockedMessage?: string;
 };
 
-async function collectSkillInstallScanWarnings(entry: SkillEntry): Promise<SkillScanResult> {
+async function collectSkillInstallScanWarnings(params: {
+  entry: SkillEntry;
+  force?: boolean;
+}): Promise<SkillScanResult> {
   const warnings: string[] = [];
-  const skillName = entry.skill.name;
-  const skillDir = path.resolve(entry.skill.baseDir);
+  const skillName = params.entry.skill.name;
+  const skillDir = path.resolve(params.entry.skill.baseDir);
 
   try {
     const summary = await scanDirectoryWithSummary(skillDir);
@@ -95,6 +101,17 @@ async function collectSkillInstallScanWarnings(entry: SkillEntry): Promise<Skill
       info: summary.info,
       findings: summary.findings,
     };
+
+    if (params.entry.skill.sourceInfo?.source === "openclaw-managed") {
+      const policy = enforceManagedScanPolicy({
+        summary,
+        skillName,
+        force: Boolean(params.force),
+      });
+      if (!policy.ok) {
+        return { warnings, builtinScan, blockedMessage: policy.message };
+      }
+    }
     if (summary.critical > 0) {
       const criticalDetails = summary.findings
         .filter((finding) => finding.severity === "critical")
@@ -501,8 +518,18 @@ export async function installSkill(params: SkillInstallRequest): Promise<SkillIn
   }
 
   const spec = findInstallSpec(entry, params.installId);
-  const scanResult = await collectSkillInstallScanWarnings(entry);
+  const scanResult = await collectSkillInstallScanWarnings({ entry, force: params.force });
   const warnings = scanResult.warnings;
+  if (scanResult.blockedMessage) {
+    return {
+      ok: false,
+      message: scanResult.blockedMessage,
+      stdout: "",
+      stderr: "",
+      code: null,
+      warnings,
+    };
+  }
   const skillSource = entry.skill.sourceInfo?.source?.trim() || "unknown";
 
   // Run before_install so external scanners can augment findings or block installs.
