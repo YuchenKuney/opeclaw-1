@@ -222,7 +222,10 @@ export async function executePreparedCliRun(
               "It may have been waiting for interactive input or an approval prompt.",
               "For Claude Code, prefer --permission-mode bypassPermissions --print.",
             ].join(" ");
-            enqueueSystemEvent(stallNotice, { sessionKey: params.sessionKey });
+            enqueueSystemEvent(stallNotice, {
+              sessionKey: params.sessionKey,
+              contextKey: "cli:watchdog",
+            });
             requestHeartbeatNow(
               scopedHeartbeatWakeOptions(params.sessionKey, { reason: "cli:watchdog:stall" }),
             );
