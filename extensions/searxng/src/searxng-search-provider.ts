@@ -1,0 +1,67 @@
+import { Type } from "@sinclair/typebox";
+import {
+  enablePluginInConfig,
+  getScopedCredentialValue,
+  readNumberParam,
+  readStringParam,
+  setScopedCredentialValue,
+  type WebSearchProviderPlugin,
+} from "openclaw/plugin-sdk/provider-web-search";
+import { runSearxngSearch } from "./searxng-client.js";
+
+const SearxngSearchSchema = Type.Object(
+  {
+    query: Type.String({ description: "Search query string." }),
+    count: Type.Optional(
+      Type.Number({
+        description: "Number of results to return (1-10).",
+        minimum: 1,
+        maximum: 10,
+      }),
+    ),
+    categories: Type.Optional(
+      Type.String({
+        description: "Comma-separated search categories such as general, news, science, or files.",
+      }),
+    ),
+    language: Type.Optional(
+      Type.String({
+        description: "Language code for results such as en, de, or fr.",
+      }),
+    ),
+  },
+  { additionalProperties: false },
+);
+
+export function createSearxngWebSearchProvider(): WebSearchProviderPlugin {
+  return {
+    id: "searxng",
+    label: "SearXNG Search",
+    hint: "Self-hosted meta-search engine with no API key required",
+    requiresCredential: false,
+    envVars: ["SEARXNG_BASE_URL"],
+    placeholder: "(no key needed — set SEARXNG_BASE_URL)",
+    signupUrl: "https://docs.searxng.org/",
+    docsUrl: "https://docs.openclaw.ai/tools/searxng-search",
+    autoDetectOrder: 200,
+    credentialPath: "",
+    inactiveSecretPaths: [],
+    getCredentialValue: (searchConfig) => getScopedCredentialValue(searchConfig, "searxng"),
+    setCredentialValue: (searchConfigTarget, value) =>
+      setScopedCredentialValue(searchConfigTarget, "searxng", value),
+    applySelectionConfig: (config) => enablePluginInConfig(config, "searxng").config,
+    createTool: (ctx) => ({
+      description:
+        "Search the web using a self-hosted SearXNG instance. Returns titles, URLs, and snippets with no API key required.",
+      parameters: SearxngSearchSchema,
+      execute: async (args) =>
+        await runSearxngSearch({
+          config: ctx.config,
+          query: readStringParam(args, "query", { required: true }),
+          count: readNumberParam(args, "count", { integer: true }),
+          categories: readStringParam(args, "categories"),
+          language: readStringParam(args, "language"),
+        }),
+    }),
+  };
+}
