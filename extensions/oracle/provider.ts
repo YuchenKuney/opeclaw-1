@@ -11,7 +11,7 @@ import {
   DEFAULT_CONTEXT_TOKENS,
   normalizeModelCompat,
   type ModelDefinitionConfig,
-} from "openclaw/plugin-sdk/provider-models";
+} from "openclaw/plugin-sdk/provider-model-shared";
 import { logWarn } from "openclaw/plugin-sdk/text-runtime";
 import {
   buildOracleRuntimeAuthToken,
