@@ -734,6 +734,22 @@ export const MemorySearchSchema = z
   })
   .strict()
   .optional();
+
+export const ResearchSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    learningBridge: z
+      .object({
+        enabled: z.boolean().optional(),
+        outputDir: z.string().optional(),
+        exportScrubbedContent: z.boolean().optional(),
+        maxPackagesPerDay: z.number().int().nonnegative().optional(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict()
+  .optional();
 export { AgentModelSchema };
 
 const AgentRuntimeAcpSchema = z

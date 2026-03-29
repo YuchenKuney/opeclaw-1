@@ -874,6 +874,20 @@ export const FIELD_HELP: Record<string, string> = {
     "Controls how fast older memory loses rank when temporal decay is enabled (half-life in days, default: 30). Lower values prioritize recent context more aggressively.",
   "agents.defaults.memorySearch.cache.enabled":
     "Caches computed chunk embeddings in SQLite so reindexing and incremental updates run faster (default: true). Keep this enabled unless investigating cache correctness or minimizing disk usage.",
+  research:
+    "Research feature gate for experimental telemetry/export/replay surfaces. Keep this disabled in normal product use so no research artifacts or listeners are activated unless explicitly requested.",
+  "research.enabled":
+    "Master toggle for research primitives such as event emission, trajectory export, and replay/control endpoints (default: false). Keep off unless you intentionally run research workflows.",
+  "research.learningBridge":
+    "Opt-in learning bridge: local reward tagging and `rl-feed/` export for OpenClaw-RL-style trainers. Requires `research.enabled` (default: off).",
+  "research.learningBridge.enabled":
+    "When true (and research is enabled), classifies research events and writes slime-compatible `rl-feed/` artifacts at run end under the configured output directory (default: false).",
+  "research.learningBridge.outputDir":
+    "Optional absolute path for the `rl-feed/` root. Must stay under the OpenClaw state directory. Defaults to `<stateDir>/rl-feed`.",
+  "research.learningBridge.exportScrubbedContent":
+    "When true, learning bridge exports scrubbed prompt/response text as `contentScrubbed` for user/assistant turns. Default: false (hash-only privacy-first export).",
+  "research.learningBridge.maxPackagesPerDay":
+    "Optional soft cap for RL feed packages per day (reserved for future enforcement; v1 does not rate-limit).",
   memory: "Memory backend configuration (global).",
   "memory.backend":
     'Selects the global memory engine: "builtin" uses OpenClaw memory internals, while "qmd" uses the QMD sidecar pipeline. Keep "builtin" unless you intentionally operate QMD.',
