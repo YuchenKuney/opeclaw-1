@@ -21,6 +21,7 @@ const CURRENT_MODULE_PATH = fileURLToPath(import.meta.url);
 const PUBLIC_SURFACE_SOURCE_EXTENSIONS = [".ts", ".mts", ".js", ".mjs", ".cts", ".cjs"] as const;
 const jitiLoaders = new Map<string, ReturnType<typeof createJiti>>();
 const loadedFacadeModules = new Map<string, unknown>();
+const inProgressFacadeModules = new Map<string, unknown>();
 
 function resolveSourceFirstPublicSurfacePath(params: {
   bundledPluginsDir?: string;
@@ -182,6 +183,10 @@ export function loadBundledPluginPublicSurfaceModuleSync<T>(params: {
   if (cached) {
     return cached as T;
   }
+  const inProgress = inProgressFacadeModules.get(location.modulePath);
+  if (inProgress) {
+    return inProgress as T;
+  }
 
   const opened = openBoundaryFileSync({
     absolutePath: location.modulePath,
@@ -200,7 +205,24 @@ export function loadBundledPluginPublicSurfaceModuleSync<T>(params: {
   }
   fs.closeSync(opened.fd);
 
-  const loaded = getJiti(location.modulePath)(location.modulePath) as T;
-  loadedFacadeModules.set(location.modulePath, loaded);
-  return loaded;
+  // Reentrant callers may capture this placeholder during synchronous loading,
+  // but they must not read its properties until the outer load completes.
+  const reentrantPlaceholder: Record<PropertyKey, unknown> = {};
+  inProgressFacadeModules.set(location.modulePath, reentrantPlaceholder);
+  try {
+    const loaded = getJiti(location.modulePath)(location.modulePath) as T;
+    if (loaded && typeof loaded === "object") {
+      Object.defineProperties(
+        reentrantPlaceholder,
+        Object.getOwnPropertyDescriptors(loaded as object),
+      );
+      Object.setPrototypeOf(reentrantPlaceholder, Object.getPrototypeOf(loaded as object));
+      loadedFacadeModules.set(location.modulePath, reentrantPlaceholder);
+      return reentrantPlaceholder as T;
+    }
+    loadedFacadeModules.set(location.modulePath, loaded);
+    return loaded;
+  } finally {
+    inProgressFacadeModules.delete(location.modulePath);
+  }
 }
