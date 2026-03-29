@@ -450,6 +450,7 @@ export type AgentEventHandlerOptions = {
   clearAgentRunContext: (runId: string) => void;
   toolEventRecipients: ToolEventRecipientRegistry;
   sessionEventSubscribers: SessionEventSubscriberRegistry;
+  sessionMessageSubscribers: SessionMessageSubscriberRegistry;
 };
 
 export function createAgentEventHandler({
@@ -462,7 +463,64 @@ export function createAgentEventHandler({
   clearAgentRunContext,
   toolEventRecipients,
   sessionEventSubscribers,
+  sessionMessageSubscribers,
 }: AgentEventHandlerOptions) {
+  // Cache canonical keys per session key to avoid sync filesystem lookups in the hot path.
+  // Bounded to prevent unbounded growth in long-lived gateways.
+  const CANONICAL_KEY_CACHE_LIMIT = 256;
+  const canonicalKeyCache = new Map<string, string>();
+
+  /**
+   * Broadcast a chat event to connections subscribed to the given session.
+   * Falls back to global broadcast when no session-specific subscribers exist,
+   * preserving backward compatibility for operator-level UIs.
+   */
+  const broadcastChatToSession = (
+    event: "chat",
+    payload: Record<string, unknown>,
+    sessionKey: string | undefined,
+    opts?: { dropIfSlow?: boolean; runId?: string },
+  ) => {
+    if (sessionKey) {
+      // Try the key as-is first (chatLink and eventSessionKey are typically canonical).
+      // If no subscribers found, try canonicalizing to handle fallback keys from
+      // resolveSessionKeyForRun that may not match subscriber store keys.
+      let subscribers = sessionMessageSubscribers.get(sessionKey);
+      if (!subscribers || subscribers.size === 0) {
+        // Prefer run-scoped context (set at registration time with the full canonical key)
+        // over re-resolving via loadSessionEntry, which may pick the wrong agent for bare
+        // aliases like "main" in multi-agent setups.
+        const runCtx = opts?.runId ? getAgentRunContext(opts.runId) : undefined;
+        // Run-scoped context takes priority: it's always correct for the current run.
+        // Cache may contain stale mappings from other agents' runs that resolved the same alias.
+        let canonicalKey = runCtx?.sessionKey ?? canonicalKeyCache.get(sessionKey);
+        if (canonicalKey === undefined) {
+          canonicalKey = loadSessionEntry(sessionKey).canonicalKey;
+        }
+        // Evict before insert to enforce cap regardless of which path resolved the key.
+        if (
+          !canonicalKeyCache.has(sessionKey) &&
+          canonicalKeyCache.size >= CANONICAL_KEY_CACHE_LIMIT
+        ) {
+          const oldest = canonicalKeyCache.keys().next().value;
+          if (oldest !== undefined) {
+            canonicalKeyCache.delete(oldest);
+          }
+        }
+        canonicalKeyCache.set(sessionKey, canonicalKey);
+        if (canonicalKey !== sessionKey) {
+          subscribers = sessionMessageSubscribers.get(canonicalKey);
+        }
+      }
+      if (subscribers && subscribers.size > 0) {
+        broadcastToConnIds(event, payload, subscribers, opts);
+      }
+      // Fall through to global broadcast for clients (e.g. TUI) that consume
+      // chat events without per-session subscriptions.
+    }
+    broadcast(event, payload, opts);
+  };
+
   const buildSessionEventSnapshot = (sessionKey: string, evt?: AgentEventPayload) => {
     const row = loadGatewaySessionRow(sessionKey);
     const lifecyclePatch = evt
@@ -580,7 +638,7 @@ export function createAgentEventHandler({
         timestamp: now,
       },
     };
-    broadcast("chat", payload, { dropIfSlow: true });
+    broadcastChatToSession("chat", payload, sessionKey, { dropIfSlow: true, runId: sourceRunId });
     nodeSendToSession(sessionKey, "chat", payload);
   };
 
@@ -637,7 +695,10 @@ export function createAgentEventHandler({
         timestamp: now,
       },
     };
-    broadcast("chat", flushPayload, { dropIfSlow: true });
+    broadcastChatToSession("chat", flushPayload, sessionKey, {
+      dropIfSlow: true,
+      runId: sourceRunId,
+    });
     nodeSendToSession(sessionKey, "chat", flushPayload);
     chatRunState.deltaLastBroadcastLen.set(clientRunId, text.length);
     chatRunState.deltaSentAt.set(clientRunId, now);
@@ -677,7 +738,7 @@ export function createAgentEventHandler({
               }
             : undefined,
       };
-      broadcast("chat", payload);
+      broadcastChatToSession("chat", payload, sessionKey, { runId: sourceRunId });
       nodeSendToSession(sessionKey, "chat", payload);
       return;
     }
@@ -688,7 +749,7 @@ export function createAgentEventHandler({
       state: "error" as const,
       errorMessage: error ? formatForLog(error) : undefined,
     };
-    broadcast("chat", payload);
+    broadcastChatToSession("chat", payload, sessionKey, { runId: sourceRunId });
     nodeSendToSession(sessionKey, "chat", payload);
   };
 

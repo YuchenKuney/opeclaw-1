@@ -1083,7 +1083,14 @@ function nextChatSeq(context: { agentRunSeq: Map<string, number> }, runId: strin
 }
 
 function broadcastChatFinal(params: {
-  context: Pick<GatewayRequestContext, "broadcast" | "nodeSendToSession" | "agentRunSeq">;
+  context: Pick<
+    GatewayRequestContext,
+    | "broadcast"
+    | "broadcastToConnIds"
+    | "nodeSendToSession"
+    | "agentRunSeq"
+    | "sessionMessageSubscribers"
+  >;
   runId: string;
   sessionKey: string;
   message?: Record<string, unknown>;
@@ -1099,7 +1106,12 @@ function broadcastChatFinal(params: {
     state: "final" as const,
     message: stripInlineDirectiveTagsFromMessageForDisplay(strippedEnvelopeMessage),
   };
-  params.context.broadcast("chat", payload);
+  const subscribers = params.context.sessionMessageSubscribers.get(params.sessionKey);
+  if (subscribers.size > 0) {
+    params.context.broadcastToConnIds("chat", payload, subscribers);
+  } else {
+    params.context.broadcast("chat", payload);
+  }
   params.context.nodeSendToSession(params.sessionKey, "chat", payload);
   params.context.agentRunSeq.delete(params.runId);
 }
@@ -1117,22 +1129,36 @@ function isBtwReplyPayload(payload: ReplyPayload | undefined): payload is ReplyP
 }
 
 function broadcastSideResult(params: {
-  context: Pick<GatewayRequestContext, "broadcast" | "nodeSendToSession" | "agentRunSeq">;
+  context: Pick<
+    GatewayRequestContext,
+    | "broadcast"
+    | "broadcastToConnIds"
+    | "nodeSendToSession"
+    | "agentRunSeq"
+    | "sessionMessageSubscribers"
+  >;
   payload: SideResultPayload;
 }) {
   const seq = nextChatSeq({ agentRunSeq: params.context.agentRunSeq }, params.payload.runId);
-  params.context.broadcast("chat.side_result", {
-    ...params.payload,
-    seq,
-  });
-  params.context.nodeSendToSession(params.payload.sessionKey, "chat.side_result", {
-    ...params.payload,
-    seq,
-  });
+  const eventPayload = { ...params.payload, seq };
+  const subscribers = params.context.sessionMessageSubscribers.get(params.payload.sessionKey);
+  if (subscribers.size > 0) {
+    params.context.broadcastToConnIds("chat.side_result", eventPayload, subscribers);
+  } else {
+    params.context.broadcast("chat.side_result", eventPayload);
+  }
+  params.context.nodeSendToSession(params.payload.sessionKey, "chat.side_result", eventPayload);
 }
 
 function broadcastChatError(params: {
-  context: Pick<GatewayRequestContext, "broadcast" | "nodeSendToSession" | "agentRunSeq">;
+  context: Pick<
+    GatewayRequestContext,
+    | "broadcast"
+    | "broadcastToConnIds"
+    | "nodeSendToSession"
+    | "agentRunSeq"
+    | "sessionMessageSubscribers"
+  >;
   runId: string;
   sessionKey: string;
   errorMessage?: string;
@@ -1145,7 +1171,12 @@ function broadcastChatError(params: {
     state: "error" as const,
     errorMessage: params.errorMessage,
   };
-  params.context.broadcast("chat", payload);
+  const subscribers = params.context.sessionMessageSubscribers.get(params.sessionKey);
+  if (subscribers.size > 0) {
+    params.context.broadcastToConnIds("chat", payload, subscribers);
+  } else {
+    params.context.broadcast("chat", payload);
+  }
   params.context.nodeSendToSession(params.sessionKey, "chat", payload);
   params.context.agentRunSeq.delete(params.runId);
 }
@@ -1867,7 +1898,12 @@ export const chatHandlers: GatewayRequestHandlers = {
         stripEnvelopeFromMessage(appended.message) as Record<string, unknown>,
       ),
     };
-    context.broadcast("chat", chatPayload);
+    const subscribers = context.sessionMessageSubscribers.get(sessionKey);
+    if (subscribers.size > 0) {
+      context.broadcastToConnIds("chat", chatPayload, subscribers);
+    } else {
+      context.broadcast("chat", chatPayload);
+    }
     context.nodeSendToSession(sessionKey, "chat", chatPayload);
 
     respond(true, { ok: true, messageId: appended.messageId });

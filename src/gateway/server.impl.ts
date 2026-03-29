@@ -920,6 +920,7 @@ export async function startGatewayServer(
             clearAgentRunContext,
             toolEventRecipients,
             sessionEventSubscribers,
+            sessionMessageSubscribers,
           }),
         );
 
@@ -1204,6 +1205,7 @@ export async function startGatewayServer(
       getHealthVersion,
       broadcast,
       broadcastToConnIds,
+      sessionMessageSubscribers,
       nodeSendToSession,
       nodeSendToAllSubscribed,
       nodeSubscribe,
