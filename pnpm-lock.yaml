@@ -256,6 +256,8 @@ importers:
 
   extensions/anthropic: {}
 
+  extensions/anthropic-vertex: {}
+
   extensions/bluebubbles:
     devDependencies:
       openclaw:
@@ -550,6 +552,8 @@ importers:
   extensions/perplexity: {}
 
   extensions/qianfan: {}
+
+  extensions/searxng: {}
 
   extensions/sglang: {}
 
