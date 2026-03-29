@@ -50,6 +50,12 @@ const PERMANENT_ERROR_PATTERNS: readonly RegExp[] = [
   /recipient is not a valid/i,
   /outbound not configured for channel/i,
   /ambiguous discord recipient/i,
+  // HTTP 4xx client errors — the request itself is invalid and will never succeed on retry.
+  // Excludes 429 (rate-limiting) which is transient.
+  /\b(?:400|403|404|405|410|413|415|422)\b/i,
+  /message is too long/i,
+  /request entity too large/i,
+  /bad request:/i,
 ];
 
 function createEmptyRecoverySummary(): RecoverySummary {

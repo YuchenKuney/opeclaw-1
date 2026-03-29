@@ -16,6 +16,13 @@ describe("delivery-queue policy", () => {
       "Forbidden: bot was kicked from the group chat",
       "chat_id is empty",
       "Outbound not configured for channel: demo-channel",
+      "400: Bad Request: message is too long",
+      "Request to sendMessage API failed. (413: Request Entity Too Large)",
+      "bad request: can't parse entities",
+      "403 Forbidden",
+      "404 Not Found",
+      "message is too long",
+      "request entity too large",
     ])("returns true for permanent error: %s", (msg) => {
       expect(isPermanentDeliveryError(msg)).toBe(true);
     });
@@ -26,6 +33,7 @@ describe("delivery-queue policy", () => {
       "socket hang up",
       "rate limited",
       "500 Internal Server Error",
+      "429 Too Many Requests",
     ])("returns false for transient error: %s", (msg) => {
       expect(isPermanentDeliveryError(msg)).toBe(false);
     });
