@@ -5,8 +5,8 @@ import { assertNoWindowsNetworkPath, safeFileURLToPath } from "../infra/local-fi
 import type { SsrFPolicy } from "../infra/net/ssrf.js";
 import { resolveUserPath } from "../utils.js";
 import { maxBytesForKind, type MediaKind } from "./constants.js";
-import { runFfprobe } from "./ffmpeg-exec.js";
 import { fetchRemoteMedia } from "./fetch.js";
+import { runFfprobe } from "./ffmpeg-exec.js";
 import {
   convertHeicToJpeg,
   hasAlphaChannel,
@@ -87,6 +87,16 @@ function isHeicSource(opts: { contentType?: string; fileName?: string }): boolea
     return true;
   }
   return false;
+}
+
+function shouldConvertHeicBuffer(opts: { contentType?: string; fileName?: string }): boolean {
+  if (!isHeicSource(opts)) {
+    return false;
+  }
+  if (!opts.contentType) {
+    return true;
+  }
+  return HEIC_MIME_RE.test(opts.contentType.trim());
 }
 
 async function normalizeAudioOnlyWebmMime(
@@ -171,7 +181,10 @@ async function optimizeImageWithFallback(params: {
   meta?: { contentType?: string; fileName?: string };
 }): Promise<OptimizedImage> {
   const { buffer, cap, meta } = params;
-  const isPng = meta?.contentType === "image/png" || meta?.fileName?.toLowerCase().endsWith(".png");
+  const sourceLooksHeic = isHeicSource(meta ?? {});
+  const isPng =
+    !sourceLooksHeic &&
+    (meta?.contentType === "image/png" || meta?.fileName?.toLowerCase().endsWith(".png"));
   const hasAlpha = isPng && (await hasAlphaChannel(buffer));
 
   if (hasAlpha) {
@@ -403,7 +416,7 @@ export async function optimizeImageToJpeg(
 }> {
   // Try a grid of sizes/qualities until under the limit.
   let source = buffer;
-  if (isHeicSource(opts)) {
+  if (shouldConvertHeicBuffer(opts)) {
     try {
       source = await convertHeicToJpeg(buffer);
     } catch (err) {
