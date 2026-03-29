@@ -46,6 +46,7 @@ Docs: https://docs.openclaw.ai
 - Tools/web_search: localize the shared search cache to module scope so same-process global symbol lookups can no longer inspect or mutate cached web-search responses. Thanks @vincentkoc.
 - Agents/silent turns: fail closed on silent memory-flush runs so narrated `NO_REPLY` self-talk cannot stream or finalize into external replies even when block streaming is enabled. (#52593)
 - Browser/plugins: auto-enable the bundled browser plugin when browser config or browser tool policy already references it, and show a clearer CLI error when `plugins.allow` excludes `browser`.
+- Gateway/status: print the Control UI dashboard URL with the same `#token=…` fragment as `openclaw dashboard` when the gateway token resolves locally (SecretRef-managed tokens stay unembedded), and strip the token from `gateway status --json` output. Reduces `token_missing` WebChat handshake failures when users open the bare loopback URL from status output. (#45471)
 
 ## 2026.3.28
 
