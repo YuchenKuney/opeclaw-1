@@ -8,6 +8,13 @@ import {
 import { shouldBuildBundledCluster } from "./optional-bundled-clusters.mjs";
 
 const TOP_LEVEL_PUBLIC_SURFACE_EXTENSIONS = new Set([".ts", ".js", ".mts", ".cts", ".mjs", ".cjs"]);
+// These packages expose runtime-only public surfaces via generated plugin-sdk facades
+// but do not carry full bundled-plugin manifests.
+const RUNTIME_PUBLIC_SURFACE_ONLY_DIR_NAMES = new Set([
+  "image-generation-core",
+  "media-understanding-core",
+  "speech-core",
+]);
 
 function readBundledPluginPackageJson(packageJsonPath) {
   if (!fs.existsSync(packageJsonPath)) {
@@ -83,7 +90,9 @@ export function collectBundledPluginBuildEntries(params = {}) {
 
     const pluginDir = path.join(extensionsRoot, dirent.name);
     const manifestPath = path.join(pluginDir, "openclaw.plugin.json");
-    if (!fs.existsSync(manifestPath)) {
+    const hasManifest = fs.existsSync(manifestPath);
+    const isRuntimePublicSurfaceOnlyDir = RUNTIME_PUBLIC_SURFACE_ONLY_DIR_NAMES.has(dirent.name);
+    if (!hasManifest && !isRuntimePublicSurfaceOnlyDir) {
       continue;
     }
 
@@ -93,16 +102,22 @@ export function collectBundledPluginBuildEntries(params = {}) {
       continue;
     }
 
+    const topLevelPublicSurfaceEntries = collectTopLevelPublicSurfaceEntries(pluginDir);
+    const sourceEntries = hasManifest
+      ? Array.from(
+          new Set([...collectPluginSourceEntries(packageJson), ...topLevelPublicSurfaceEntries]),
+        )
+      : topLevelPublicSurfaceEntries;
+    if (sourceEntries.length === 0) {
+      continue;
+    }
+
     entries.push({
       id: dirent.name,
+      hasManifest,
       hasPackageJson: packageJson !== null,
       packageJson,
-      sourceEntries: Array.from(
-        new Set([
-          ...collectPluginSourceEntries(packageJson),
-          ...collectTopLevelPublicSurfaceEntries(pluginDir),
-        ]),
-      ),
+      sourceEntries,
     });
   }
 
@@ -125,8 +140,10 @@ export function listBundledPluginPackArtifacts(params = {}) {
   const entries = collectBundledPluginBuildEntries(params);
   const artifacts = new Set();
 
-  for (const { id, hasPackageJson, sourceEntries } of entries) {
-    artifacts.add(bundledDistPluginFile(id, "openclaw.plugin.json"));
+  for (const { id, hasManifest, hasPackageJson, sourceEntries } of entries) {
+    if (hasManifest) {
+      artifacts.add(bundledDistPluginFile(id, "openclaw.plugin.json"));
+    }
     if (hasPackageJson) {
       artifacts.add(bundledDistPluginFile(id, "package.json"));
     }

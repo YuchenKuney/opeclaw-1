@@ -11,6 +11,11 @@ import {
 const GENERATED_BUNDLED_SKILLS_DIR = "bundled-skills";
 const TRANSIENT_COPY_ERROR_CODES = new Set(["EEXIST", "ENOENT", "ENOTEMPTY", "EBUSY"]);
 const COPY_RETRY_DELAYS_MS = [10, 25, 50];
+const RUNTIME_PUBLIC_SURFACE_ONLY_DIR_NAMES = new Set([
+  "image-generation-core",
+  "media-understanding-core",
+  "speech-core",
+]);
 
 export function rewritePackageExtensions(entries) {
   if (!Array.isArray(entries)) {
@@ -193,6 +198,8 @@ export function copyBundledPluginMetadata(params = {}) {
     const packageJson = fs.existsSync(packageJsonPath)
       ? JSON.parse(fs.readFileSync(packageJsonPath, "utf8"))
       : undefined;
+    const hasManifest = fs.existsSync(manifestPath);
+    const isRuntimePublicSurfaceOnlyDir = RUNTIME_PUBLIC_SURFACE_ONLY_DIR_NAMES.has(dirent.name);
     if (!shouldBuildBundledCluster(dirent.name, env, { packageJson })) {
       removePathIfExists(distPluginDir);
       continue;
@@ -202,8 +209,17 @@ export function copyBundledPluginMetadata(params = {}) {
 
     const distManifestPath = path.join(distPluginDir, "openclaw.plugin.json");
     const distPackageJsonPath = path.join(distPluginDir, "package.json");
-    if (!fs.existsSync(manifestPath)) {
+    if (!hasManifest && !isRuntimePublicSurfaceOnlyDir) {
       removePathIfExists(distPluginDir);
+      continue;
+    }
+    if (!hasManifest) {
+      removeFileIfExists(distManifestPath);
+      if (!fs.existsSync(packageJsonPath)) {
+        removeFileIfExists(distPackageJsonPath);
+        continue;
+      }
+      writeTextFileIfChanged(distPackageJsonPath, `${JSON.stringify(packageJson, null, 2)}\n`);
       continue;
     }
 
