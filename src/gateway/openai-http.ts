@@ -408,6 +408,30 @@ function resolveAgentResponseText(result: unknown): string {
   return content || "No response from OpenClaw.";
 }
 
+/** Extract usage from the agent run result and map to OpenAI format. */
+function resolveAgentResponseUsage(result: unknown): {
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+} {
+  const meta = (result as { meta?: { agentMeta?: { usage?: Record<string, number> } } } | null)
+    ?.meta;
+  const usage = meta?.agentMeta?.usage;
+  if (!usage) {
+    return { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+  }
+  const input = Math.max(0, usage.input ?? 0);
+  const output = Math.max(0, usage.output ?? 0);
+  const cacheRead = Math.max(0, usage.cacheRead ?? 0);
+  const cacheWrite = Math.max(0, usage.cacheWrite ?? 0);
+  const total = Math.max(0, usage.total ?? input + output + cacheRead + cacheWrite);
+  return {
+    prompt_tokens: input + cacheRead,
+    completion_tokens: output,
+    total_tokens: total,
+  };
+}
+
 export async function handleOpenAiHttpRequest(
   req: IncomingMessage,
   res: ServerResponse,
@@ -512,7 +536,7 @@ export async function handleOpenAiHttpRequest(
             finish_reason: "stop",
           },
         ],
-        usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+        usage: resolveAgentResponseUsage(result),
       });
     } catch (err) {
       logWarn(`openai-compat: chat completion failed: ${String(err)}`);
