@@ -77,7 +77,10 @@ export async function runSearxngSearch(params: {
     return { ...cached.value, cached: true };
   }
 
-  const url = new URL("/search", baseUrl);
+  // Append /search to the base URL preserving any existing path prefix
+  // (e.g. https://host/searxng → https://host/searxng/search).
+  const normalizedBase = baseUrl.endsWith("/") ? baseUrl.slice(0, -1) : baseUrl;
+  const url = new URL(`${normalizedBase}/search`);
   url.searchParams.set("q", params.query);
   url.searchParams.set("format", "json");
   if (categories) {

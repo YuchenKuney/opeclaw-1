@@ -28,7 +28,7 @@ describe("searxng web search provider", () => {
     runSearxngSearch.mockImplementation(async (params: Record<string, unknown>) => params);
   });
 
-  it("registers a keyless web search provider with SEARXNG_BASE_URL env var", () => {
+  it("registers a web search provider that auto-detects via SEARXNG_BASE_URL", () => {
     const webSearchProviders: unknown[] = [];
 
     plugin.register({
@@ -42,11 +42,11 @@ describe("searxng web search provider", () => {
 
     const provider = webSearchProviders[0] as Record<string, unknown>;
     expect(provider.id).toBe("searxng");
-    expect(provider.requiresCredential).toBe(false);
+    expect(provider.requiresCredential).toBe(true);
     expect(provider.envVars).toEqual(["SEARXNG_BASE_URL"]);
   });
 
-  it("exposes keyless metadata and enables the plugin in config", () => {
+  it("exposes credential-based metadata and enables the plugin in config", () => {
     const provider = createSearxngWebSearchProvider();
     if (!provider.applySelectionConfig) {
       throw new Error("Expected applySelectionConfig to be defined");
@@ -55,8 +55,8 @@ describe("searxng web search provider", () => {
 
     expect(provider.id).toBe("searxng");
     expect(provider.label).toBe("SearXNG Search");
-    expect(provider.requiresCredential).toBe(false);
-    expect(provider.credentialPath).toBe("");
+    expect(provider.requiresCredential).toBe(true);
+    expect(provider.credentialPath).toBe("plugins.entries.searxng.config.webSearch.baseUrl");
     expect(applied.plugins?.entries?.searxng?.enabled).toBe(true);
   });
 
