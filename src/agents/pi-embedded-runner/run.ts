@@ -449,12 +449,21 @@ export async function runEmbeddedPiAgent(
             };
           }
           runLoopIterations += 1;
-          const nextSelection = resolvePersistedLiveSelection();
-          if (hasDifferentLiveSessionModelSelection(resolveCurrentLiveSelection(), nextSelection)) {
-            log.info(
-              `live session model switch detected before attempt for ${params.sessionId}: ${provider}/${modelId} -> ${nextSelection.provider}/${nextSelection.model}`,
-            );
-            throw new LiveSessionModelSwitchError(nextSelection);
+          // Live model switch detection only applies to interactive sessions where
+          // a user changes the model mid-conversation. Non-interactive runs (cron,
+          // heartbeat, memory, overflow) use intentional model overrides that should
+          // not trigger a switch back to the agent's default. See #57155.
+          const isInteractiveRun = params.trigger === "user" || params.trigger === "manual";
+          if (isInteractiveRun || !params.trigger) {
+            const nextSelection = resolvePersistedLiveSelection();
+            if (
+              hasDifferentLiveSessionModelSelection(resolveCurrentLiveSelection(), nextSelection)
+            ) {
+              log.info(
+                `live session model switch detected before attempt for ${params.sessionId}: ${provider}/${modelId} -> ${nextSelection.provider}/${nextSelection.model}`,
+              );
+              throw new LiveSessionModelSwitchError(nextSelection);
+            }
           }
           const runtimeAuthRetry = authRetryPending;
           authRetryPending = false;
@@ -592,31 +601,40 @@ export async function runEmbeddedPiAgent(
             !attempt.lastToolError &&
             attempt.toolMetas.length === 0 &&
             attempt.assistantTexts.length === 0;
-          const requestedSelection = consumeLiveSessionModelSwitch(params.sessionId);
-          if (
-            requestedSelection &&
-            canRestartForLiveSwitch &&
-            hasDifferentLiveSessionModelSelection(resolveCurrentLiveSelection(), requestedSelection)
-          ) {
-            log.info(
-              `live session model switch requested during active attempt for ${params.sessionId}: ${provider}/${modelId} -> ${requestedSelection.provider}/${requestedSelection.model}`,
-            );
-            throw new LiveSessionModelSwitchError(requestedSelection);
-          }
-          const failedOrAbortedAttempt =
-            aborted || Boolean(promptError) || Boolean(assistantErrorText) || timedOut;
-          const persistedSelection = failedOrAbortedAttempt
-            ? resolvePersistedLiveSelection()
-            : null;
-          if (
-            failedOrAbortedAttempt &&
-            canRestartForLiveSwitch &&
-            hasDifferentLiveSessionModelSelection(resolveCurrentLiveSelection(), persistedSelection)
-          ) {
-            log.info(
-              `live session model switch detected after failed attempt for ${params.sessionId}: ${provider}/${modelId} -> ${persistedSelection.provider}/${persistedSelection.model}`,
-            );
-            throw new LiveSessionModelSwitchError(persistedSelection);
+          // Live model switch detection — interactive runs only (see #57155).
+          if (isInteractiveRun || !params.trigger) {
+            const requestedSelection = consumeLiveSessionModelSwitch(params.sessionId);
+            if (
+              requestedSelection &&
+              canRestartForLiveSwitch &&
+              hasDifferentLiveSessionModelSelection(
+                resolveCurrentLiveSelection(),
+                requestedSelection,
+              )
+            ) {
+              log.info(
+                `live session model switch requested during active attempt for ${params.sessionId}: ${provider}/${modelId} -> ${requestedSelection.provider}/${requestedSelection.model}`,
+              );
+              throw new LiveSessionModelSwitchError(requestedSelection);
+            }
+            const failedOrAbortedAttempt =
+              aborted || Boolean(promptError) || Boolean(assistantErrorText) || timedOut;
+            const persistedSelection = failedOrAbortedAttempt
+              ? resolvePersistedLiveSelection()
+              : null;
+            if (
+              failedOrAbortedAttempt &&
+              canRestartForLiveSwitch &&
+              hasDifferentLiveSessionModelSelection(
+                resolveCurrentLiveSelection(),
+                persistedSelection,
+              )
+            ) {
+              log.info(
+                `live session model switch detected after failed attempt for ${params.sessionId}: ${provider}/${modelId} -> ${persistedSelection.provider}/${persistedSelection.model}`,
+              );
+              throw new LiveSessionModelSwitchError(persistedSelection);
+            }
           }
 
           // ── Timeout-triggered compaction ──────────────────────────────────
@@ -1029,11 +1047,6 @@ export async function runEmbeddedPiAgent(
               promptErrorDetails.reason ?? classifyFailoverReason(errorText);
             const promptProfileFailureReason =
               resolveAuthProfileFailureReason(promptFailoverReason);
-            await maybeMarkAuthProfileFailure({
-              profileId: lastProfileId,
-              reason: promptProfileFailureReason,
-              modelId,
-            });
             const promptFailoverFailure =
               promptFailoverReason !== null || isFailoverErrorMessage(errorText);
             // Capture the failing profile before auth-profile rotation mutates `lastProfileId`.
@@ -1055,9 +1068,30 @@ export async function runEmbeddedPiAgent(
               promptFailoverReason !== "timeout" &&
               (await advanceAuthProfile())
             ) {
+              // Mark the failed profile AFTER rotation (non-blocking, same
+              // rationale as assistant-side fix — avoid lock contention).
+              if (failedPromptProfileId && promptProfileFailureReason) {
+                maybeMarkAuthProfileFailure({
+                  profileId: failedPromptProfileId,
+                  reason: promptProfileFailureReason,
+                  modelId,
+                }).catch((err) =>
+                  log.warn(`deferred prompt profile failure mark failed: ${String(err)}`),
+                );
+              }
               logPromptFailoverDecision("rotate_profile");
               await maybeBackoffBeforeOverloadFailover(promptFailoverReason);
               continue;
+            }
+            // Mark even when rotation fails — ensures cooldown is eventually set.
+            if (failedPromptProfileId && promptProfileFailureReason) {
+              maybeMarkAuthProfileFailure({
+                profileId: failedPromptProfileId,
+                reason: promptProfileFailureReason,
+                modelId,
+              }).catch((err) =>
+                log.warn(`deferred prompt profile failure mark failed: ${String(err)}`),
+              );
             }
             const fallbackThinking = pickFallbackThinkingLevel({
               message: errorText,
@@ -1166,27 +1200,33 @@ export async function runEmbeddedPiAgent(
             (!aborted && failoverFailure) || (timedOut && !timedOutDuringCompaction);
 
           if (shouldRotate) {
-            if (lastProfileId) {
-              const reason = timedOut ? "timeout" : assistantProfileFailureReason;
-              // Skip cooldown for timeouts: a timeout is model/network-specific,
-              // not an auth issue. Marking the profile would poison fallback models
-              // on the same provider (e.g. gpt-5.3 timeout blocks gpt-5.2).
-              await maybeMarkAuthProfileFailure({
-                profileId: lastProfileId,
-                reason,
-                modelId,
-              });
-              if (timedOut && !isProbeSession) {
-                log.warn(`Profile ${lastProfileId} timed out. Trying next account...`);
-              }
-              if (cloudCodeAssistFormatError) {
-                log.warn(
-                  `Profile ${lastProfileId} hit Cloud Code Assist format error. Tool calls will be sanitized on retry.`,
-                );
-              }
-            }
+            const failedProfileId = lastProfileId;
+            const failureReason = timedOut ? "timeout" : assistantProfileFailureReason;
 
+            // Rotate FIRST — don't block on cooldown marking. The file-locked
+            // markAuthProfileFailure can stall for minutes under contention
+            // (see #57155-followup), preventing rotation from executing at all
+            // for rate_limit errors. Since cooldown checks are per-profile,
+            // marking the failed profile doesn't affect the next profile's
+            // eligibility.
             const rotated = await advanceAuthProfile();
+
+            // Mark the failed profile AFTER rotation (non-blocking).
+            if (failedProfileId && failureReason && failureReason !== "timeout") {
+              maybeMarkAuthProfileFailure({
+                profileId: failedProfileId,
+                reason: failureReason,
+                modelId,
+              }).catch((err) => log.warn(`deferred profile failure mark failed: ${String(err)}`));
+            }
+            if (timedOut && !isProbeSession) {
+              log.warn(`Profile ${failedProfileId} timed out. Trying next account...`);
+            }
+            if (cloudCodeAssistFormatError) {
+              log.warn(
+                `Profile ${failedProfileId} hit Cloud Code Assist format error. Tool calls will be sanitized on retry.`,
+              );
+            }
             if (rotated) {
               logAssistantFailoverDecision("rotate_profile");
               await maybeBackoffBeforeOverloadFailover(assistantFailoverReason);
