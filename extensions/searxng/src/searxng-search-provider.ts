@@ -4,7 +4,9 @@ import {
   getScopedCredentialValue,
   readNumberParam,
   readStringParam,
+  resolveProviderWebSearchPluginConfig,
   setScopedCredentialValue,
+  setProviderWebSearchPluginConfigValue,
   type WebSearchProviderPlugin,
 } from "openclaw/plugin-sdk/provider-web-search";
 import { runSearxngSearch } from "./searxng-client.js";
@@ -51,6 +53,12 @@ export function createSearxngWebSearchProvider(): WebSearchProviderPlugin {
       getScopedCredentialValue(searchConfig, "searxng") ?? process.env.SEARXNG_BASE_URL,
     setCredentialValue: (searchConfigTarget, value) =>
       setScopedCredentialValue(searchConfigTarget, "searxng", value),
+    getConfiguredCredentialValue: (config) =>
+      resolveProviderWebSearchPluginConfig(config, "searxng")?.baseUrl ??
+      process.env.SEARXNG_BASE_URL,
+    setConfiguredCredentialValue: (configTarget, value) => {
+      setProviderWebSearchPluginConfigValue(configTarget, "searxng", "baseUrl", value);
+    },
     applySelectionConfig: (config) => enablePluginInConfig(config, "searxng").config,
     createTool: (ctx) => ({
       description:

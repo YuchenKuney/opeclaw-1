@@ -179,4 +179,19 @@ describe("searxng web search provider", () => {
     const provider = createSearxngWebSearchProvider();
     expect(provider.autoDetectOrder).toBe(200);
   });
+
+  it("persists base URL to plugin config via setConfiguredCredentialValue", () => {
+    const provider = createSearxngWebSearchProvider();
+    const config = {} as Record<string, unknown>;
+
+    provider.setConfiguredCredentialValue!(config, "http://search.local:9000");
+
+    expect(
+      (
+        config as {
+          plugins?: { entries?: { searxng?: { config?: { webSearch?: { baseUrl?: string } } } } };
+        }
+      ).plugins?.entries?.searxng?.config?.webSearch?.baseUrl,
+    ).toBe("http://search.local:9000");
+  });
 });
