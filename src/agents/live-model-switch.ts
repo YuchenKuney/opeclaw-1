@@ -55,7 +55,12 @@ export function resolveLiveSessionModelSelection(params: {
   // attempt, effectively inverting the fallback order (#57063, #56788).
   const hasExplicitOverride = Boolean(entry?.modelOverride?.trim());
   const callerDefault = { provider: params.defaultProvider, model: params.defaultModel };
-  const configDefault = agentId ? resolveDefaultModelForAgent({ cfg, agentId }) : callerDefault;
+  // Only resolve the config-level default when the session has an explicit
+  // override that needs the config provider as a fallback.  This avoids an
+  // unnecessary resolveDefaultModelForAgent() call on the common path where
+  // the caller-supplied defaults are used directly.
+  const configDefault =
+    hasExplicitOverride && agentId ? resolveDefaultModelForAgent({ cfg, agentId }) : callerDefault;
 
   const provider = hasExplicitOverride
     ? entry.providerOverride?.trim() || configDefault.provider

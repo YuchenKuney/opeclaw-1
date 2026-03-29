@@ -158,6 +158,9 @@ describe("live model switch", () => {
       authProfileId: undefined,
       authProfileIdSource: undefined,
     });
+    // resolveDefaultModelForAgent should NOT be called when there is no
+    // explicit override (lazy evaluation after greptile review feedback).
+    expect(state.resolveDefaultModelForAgentMock).not.toHaveBeenCalled();
   });
 
   it("uses caller-supplied defaults when session entry does not exist (#57063)", async () => {
@@ -210,6 +213,12 @@ describe("live model switch", () => {
       model: "gpt-5.4",
       authProfileId: undefined,
       authProfileIdSource: undefined,
+    });
+    // resolveDefaultModelForAgent SHOULD be called when there is an explicit
+    // override (it provides the fallback provider when providerOverride is absent).
+    expect(state.resolveDefaultModelForAgentMock).toHaveBeenCalledWith({
+      cfg: { session: { store: "/tmp/store.json" } },
+      agentId: "reply",
     });
   });
 
