@@ -158,4 +158,52 @@ describe("AwasDeviceProxy", () => {
     expect(debugLog).not.toContain("secret-token");
     expect(debugLog).not.toContain("sensitive-command");
   });
+
+  it("ignores legacy AWAS response frames and does not forward them as commands", () => {
+    const onCommand = vi.fn();
+    const logger = createLogger();
+    const proxy = new AwasDeviceProxy({
+      deviceId: "dev-response",
+      config: {
+        enabled: true,
+        host: "127.0.0.1",
+        port: 8080,
+        path: "/ws/wifidogx",
+        ssl: false,
+      },
+      logger,
+      onCommand,
+    });
+
+    const internals = proxy as unknown as {
+      handleAwasMessage: (rawData: unknown) => void;
+    };
+
+    // Simulate receiving legacy response frames from AWAS
+    internals.handleAwasMessage(
+      JSON.stringify({ op: "auth_response", req_id: "req-1", status: "ok" }),
+    );
+    internals.handleAwasMessage(
+      JSON.stringify({ op: "heartbeat_response", req_id: "req-2", timestamp: 12345 }),
+    );
+    internals.handleAwasMessage(
+      JSON.stringify({ op: "get_clients_response", req_id: "req-3", clients: [] }),
+    );
+
+    // Verify that onCommand was NOT called for any response frames
+    expect(onCommand).not.toHaveBeenCalled();
+
+    // Now send a legitimate command and verify it IS forwarded
+    internals.handleAwasMessage(
+      JSON.stringify({ op: "auth", req_id: "req-4", client_mac: "AA:BB:CC:DD:EE:FF" }),
+    );
+
+    // Verify onCommand was called for the actual command
+    expect(onCommand).toHaveBeenCalledOnce();
+    expect(onCommand).toHaveBeenCalledWith("dev-response", {
+      op: "auth",
+      req_id: "req-4",
+      client_mac: "AA:BB:CC:DD:EE:FF",
+    });
+  });
 });

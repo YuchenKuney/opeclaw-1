@@ -30,6 +30,10 @@ function getMessageOp(message: JsonRecord): string | undefined {
   return asString(message.op) ?? asString(message.type);
 }
 
+function isResponseType(type: string): boolean {
+  return type === "request_error" || type.endsWith("_response") || type.endsWith("_error");
+}
+
 function isEnvelopeResponse(message: JsonRecord): boolean {
   const response = message.response;
   return typeof response === "string" && /^\d+$/.test(response);
@@ -269,6 +273,14 @@ export class AwasDeviceProxy {
     if (op === "connect" || op === "heartbeat") {
       this.logger.debug?.(
         `awas-proxy: ignored control op=${op} from AWAS for device ${this.deviceId}`,
+      );
+      return;
+    }
+
+    // Ignore legacy AWAS acknowledgement frames (*_response, *_error) that are not commands
+    if (isResponseType(op)) {
+      this.logger.debug?.(
+        `awas-proxy: ignored response frame op=${op} from AWAS for device ${this.deviceId}`,
       );
       return;
     }
