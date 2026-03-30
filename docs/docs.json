@@ -1075,6 +1075,7 @@
                 "group": "Plugins",
                 "pages": [
                   "tools/plugin",
+                  "plugins/openstream",
                   "plugins/community",
                   "plugins/bundles",
                   {
