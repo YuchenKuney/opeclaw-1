@@ -529,139 +529,6 @@ export const agentHandlers: GatewayRequestHandlers = {
     let skipTimestampInjection = false;
     let onRunDispatchReady: (() => void) | undefined;
     const runId = idem;
-    const connId = typeof client?.connId === "string" ? client.connId : undefined;
-    const wantsToolEvents = hasGatewayClientCap(
-      client?.connect?.caps,
-      GATEWAY_CLIENT_CAPS.TOOL_EVENTS,
-    );
-    if (connId && wantsToolEvents) {
-      context.registerToolEventRecipient(runId, connId);
-      // Register for any other active runs *in the same session* so
-      // late-joining clients (e.g. page refresh mid-response) receive
-      // in-progress tool events without leaking cross-session data.
-      for (const [activeRunId, active] of context.chatAbortControllers) {
-        if (activeRunId !== runId && active.sessionKey === requestedSessionKey) {
-          context.registerToolEventRecipient(activeRunId, connId);
-        }
-      }
-    }
-
-    const wantsDelivery = request.deliver === true;
-    const explicitTo =
-      typeof request.replyTo === "string" && request.replyTo.trim()
-        ? request.replyTo.trim()
-        : typeof request.to === "string" && request.to.trim()
-          ? request.to.trim()
-          : undefined;
-    const explicitThreadId =
-      typeof request.threadId === "string" && request.threadId.trim()
-        ? request.threadId.trim()
-        : undefined;
-    const turnSourceChannel =
-      typeof request.channel === "string" && request.channel.trim()
-        ? request.channel.trim()
-        : undefined;
-    const turnSourceTo =
-      typeof request.to === "string" && request.to.trim() ? request.to.trim() : undefined;
-    const turnSourceAccountId =
-      typeof request.accountId === "string" && request.accountId.trim()
-        ? request.accountId.trim()
-        : undefined;
-    const deliveryPlan = resolveAgentDeliveryPlan({
-      sessionEntry,
-      requestedChannel: request.replyChannel ?? request.channel,
-      explicitTo,
-      explicitThreadId,
-      accountId: request.replyAccountId ?? request.accountId,
-      wantsDelivery,
-      turnSourceChannel,
-      turnSourceTo,
-      turnSourceAccountId,
-      turnSourceThreadId: explicitThreadId,
-    });
-
-    let resolvedChannel = deliveryPlan.resolvedChannel;
-    let deliveryTargetMode = deliveryPlan.deliveryTargetMode;
-    let resolvedAccountId = deliveryPlan.resolvedAccountId;
-    let resolvedTo = deliveryPlan.resolvedTo;
-    let effectivePlan = deliveryPlan;
-    let deliveryDowngradeReason: string | null = null;
-
-    if (wantsDelivery && resolvedChannel === INTERNAL_MESSAGE_CHANNEL) {
-      const cfgResolved = cfgForAgent ?? cfg;
-      try {
-        const selection = await resolveMessageChannelSelection({ cfg: cfgResolved });
-        resolvedChannel = selection.channel;
-        deliveryTargetMode = deliveryTargetMode ?? "implicit";
-        effectivePlan = {
-          ...deliveryPlan,
-          resolvedChannel,
-          deliveryTargetMode,
-          resolvedAccountId,
-        };
-      } catch (err) {
-        const shouldDowngrade = shouldDowngradeDeliveryToSessionOnly({
-          wantsDelivery,
-          bestEffortDeliver,
-          resolvedChannel,
-        });
-        if (!shouldDowngrade) {
-          respond(false, undefined, errorShape(ErrorCodes.INVALID_REQUEST, String(err)));
-          return;
-        }
-        deliveryDowngradeReason = String(err);
-      }
-    }
-
-    if (!resolvedTo && isDeliverableMessageChannel(resolvedChannel)) {
-      const cfgResolved = cfgForAgent ?? cfg;
-      const fallback = resolveAgentOutboundTarget({
-        cfg: cfgResolved,
-        plan: effectivePlan,
-        targetMode: deliveryTargetMode ?? "implicit",
-        validateExplicitTarget: false,
-      });
-      if (fallback.resolvedTarget?.ok) {
-        resolvedTo = fallback.resolvedTo;
-      }
-    }
-
-    if (wantsDelivery && resolvedChannel === INTERNAL_MESSAGE_CHANNEL) {
-      const shouldDowngrade = shouldDowngradeDeliveryToSessionOnly({
-        wantsDelivery,
-        bestEffortDeliver,
-        resolvedChannel,
-      });
-      if (!shouldDowngrade) {
-        respond(
-          false,
-          undefined,
-          errorShape(
-            ErrorCodes.INVALID_REQUEST,
-            "delivery channel is required: pass --channel/--reply-channel or use a main session with a previous channel",
-          ),
-        );
-        return;
-      }
-      context.logGateway.info(
-        deliveryDowngradeReason
-          ? `agent delivery downgraded to session-only (bestEffortDeliver): ${deliveryDowngradeReason}`
-          : "agent delivery downgraded to session-only (bestEffortDeliver): no deliverable channel",
-      );
-    }
-
-    const normalizedTurnSource = normalizeMessageChannel(turnSourceChannel);
-    const turnSourceMessageChannel =
-      normalizedTurnSource && isGatewayMessageChannel(normalizedTurnSource)
-        ? normalizedTurnSource
-        : undefined;
-    const originMessageChannel =
-      turnSourceMessageChannel ??
-      (client?.connect && isWebchatConnect(client.connect)
-        ? INTERNAL_MESSAGE_CHANNEL
-        : resolvedChannel);
-
-    const deliver = request.deliver === true && resolvedChannel !== INTERNAL_MESSAGE_CHANNEL;
     const accepted = {
       runId,
       status: "accepted" as const,
@@ -947,6 +814,7 @@ export const agentHandlers: GatewayRequestHandlers = {
       let resolvedAccountId = deliveryPlan.resolvedAccountId;
       let resolvedTo = deliveryPlan.resolvedTo;
       let effectivePlan = deliveryPlan;
+      let deliveryDowngradeReason: string | null = null;
 
       if (wantsDelivery && resolvedChannel === INTERNAL_MESSAGE_CHANNEL) {
         const cfgResolved = cfgForAgent ?? cfg;
@@ -961,8 +829,16 @@ export const agentHandlers: GatewayRequestHandlers = {
             resolvedAccountId,
           };
         } catch (err) {
-          respondPreDispatchFailure(errorShape(ErrorCodes.INVALID_REQUEST, String(err)));
-          return;
+          const shouldDowngrade = shouldDowngradeDeliveryToSessionOnly({
+            wantsDelivery,
+            bestEffortDeliver,
+            resolvedChannel,
+          });
+          if (!shouldDowngrade) {
+            respondPreDispatchFailure(errorShape(ErrorCodes.INVALID_REQUEST, String(err)));
+            return;
+          }
+          deliveryDowngradeReason = String(err);
         }
       }
 
@@ -980,13 +856,25 @@ export const agentHandlers: GatewayRequestHandlers = {
       }
 
       if (wantsDelivery && resolvedChannel === INTERNAL_MESSAGE_CHANNEL) {
-        respondPreDispatchFailure(
-          errorShape(
-            ErrorCodes.INVALID_REQUEST,
-            "delivery channel is required: pass --channel/--reply-channel or use a main session with a previous channel",
-          ),
+        const shouldDowngrade = shouldDowngradeDeliveryToSessionOnly({
+          wantsDelivery,
+          bestEffortDeliver,
+          resolvedChannel,
+        });
+        if (!shouldDowngrade) {
+          respondPreDispatchFailure(
+            errorShape(
+              ErrorCodes.INVALID_REQUEST,
+              "delivery channel is required: pass --channel/--reply-channel or use a main session with a previous channel",
+            ),
+          );
+          return;
+        }
+        context.logGateway.info(
+          deliveryDowngradeReason
+            ? `agent delivery downgraded to session-only (bestEffortDeliver): ${deliveryDowngradeReason}`
+            : "agent delivery downgraded to session-only (bestEffortDeliver): no deliverable channel",
         );
-        return;
       }
 
       const normalizedTurnSource = normalizeMessageChannel(turnSourceChannel);
