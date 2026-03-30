@@ -36,6 +36,7 @@ import { isDangerousNameMatchingEnabled } from "openclaw/plugin-sdk/config-runti
 import { resolveOpenProviderRuntimeGroupPolicy } from "openclaw/plugin-sdk/config-runtime";
 import { buildPairingReply } from "openclaw/plugin-sdk/conversation-runtime";
 import { getAgentScopedMediaLocalRoots } from "openclaw/plugin-sdk/media-runtime";
+import type { LocalMediaRoot } from "openclaw/plugin-sdk/media-runtime";
 import * as pluginRuntime from "openclaw/plugin-sdk/plugin-runtime";
 import {
   resolveSendableOutboundReplyParts,
@@ -1150,7 +1151,7 @@ export function createDiscordModelPickerFallbackSelect(
 async function deliverDiscordInteractionReply(params: {
   interaction: CommandInteraction | ButtonInteraction | StringSelectMenuInteraction;
   payload: ReplyPayload;
-  mediaLocalRoots?: readonly string[];
+  mediaLocalRoots?: readonly LocalMediaRoot[];
   textLimit: number;
   maxLinesPerMessage?: number;
   preferFollowUp: boolean;

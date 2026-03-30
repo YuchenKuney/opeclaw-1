@@ -1,3 +1,4 @@
+import type { LocalMediaRoot } from "openclaw/plugin-sdk/media-runtime";
 import type { CoreConfig } from "../../types.js";
 import {
   MATRIX_ANNOTATION_RELATION_TYPE,
@@ -48,7 +49,7 @@ export type RoomTopicEventContent = {
 export type MatrixActionClientOpts = {
   client?: MatrixClient;
   cfg?: CoreConfig;
-  mediaLocalRoots?: readonly string[];
+  mediaLocalRoots?: readonly LocalMediaRoot[];
   timeoutMs?: number;
   accountId?: string | null;
   readiness?: "none" | "prepared" | "started";

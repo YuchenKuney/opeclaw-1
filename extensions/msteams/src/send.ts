@@ -1,4 +1,5 @@
 import { resolveMarkdownTableMode } from "openclaw/plugin-sdk/config-runtime";
+import type { LocalMediaRoot } from "openclaw/plugin-sdk/media-runtime";
 import { convertMarkdownTables } from "openclaw/plugin-sdk/text-runtime";
 import type { OpenClawConfig } from "../runtime-api.js";
 import { loadOutboundMediaFromUrl } from "../runtime-api.js";
@@ -32,7 +33,7 @@ export type SendMSTeamsMessageParams = {
   mediaUrl?: string;
   /** Optional filename override for uploaded media/files */
   filename?: string;
-  mediaLocalRoots?: readonly string[];
+  mediaLocalRoots?: readonly LocalMediaRoot[];
 };
 
 export type SendMSTeamsMessageResult = {

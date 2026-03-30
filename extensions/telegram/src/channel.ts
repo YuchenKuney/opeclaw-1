@@ -8,6 +8,7 @@ import { createAllowlistProviderRouteAllowlistWarningCollector } from "openclaw/
 import { attachChannelToResult } from "openclaw/plugin-sdk/channel-send-result";
 import { createChatChannelPlugin } from "openclaw/plugin-sdk/core";
 import { createChannelDirectoryAdapter } from "openclaw/plugin-sdk/directory-runtime";
+import type { LocalMediaRoot } from "openclaw/plugin-sdk/media-runtime";
 import {
   resolveOutboundSendDep,
   type OutboundSendDeps,
@@ -144,7 +145,7 @@ function resolveTelegramTokenHelper() {
 function buildTelegramSendOptions(params: {
   cfg: OpenClawConfig;
   mediaUrl?: string | null;
-  mediaLocalRoots?: readonly string[] | null;
+  mediaLocalRoots?: readonly LocalMediaRoot[] | null;
   accountId?: string | null;
   replyToId?: string | null;
   threadId?: string | number | null;
@@ -156,7 +157,7 @@ function buildTelegramSendOptions(params: {
     verbose: false,
     cfg: params.cfg,
     ...(params.mediaUrl ? { mediaUrl: params.mediaUrl } : {}),
-    ...(params.mediaLocalRoots?.length ? { mediaLocalRoots: params.mediaLocalRoots } : {}),
+    ...(params.mediaLocalRoots == null ? {} : { mediaLocalRoots: params.mediaLocalRoots }),
     messageThreadId: parseTelegramThreadId(params.threadId),
     replyToMessageId: parseTelegramReplyToMessageId(params.replyToId),
     accountId: params.accountId ?? undefined,
@@ -173,7 +174,7 @@ async function sendTelegramOutbound(params: {
   to: string;
   text: string;
   mediaUrl?: string | null;
-  mediaLocalRoots?: readonly string[] | null;
+  mediaLocalRoots?: readonly LocalMediaRoot[] | null;
   accountId?: string | null;
   deps?: OutboundSendDeps;
   replyToId?: string | null;

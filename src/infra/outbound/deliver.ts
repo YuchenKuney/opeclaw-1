@@ -2,6 +2,7 @@ import {
   resolveSendableOutboundReplyParts,
   sendMediaWithLeadingCaption,
 } from "openclaw/plugin-sdk/reply-payload";
+import { resolveSandboxRuntimeStatus } from "../../agents/sandbox/runtime-status.js";
 import {
   chunkByParagraph,
   chunkMarkdownTextWithMode,
@@ -29,6 +30,7 @@ import {
 } from "../../hooks/message-hook-mappers.js";
 import { hasReplyPayloadContent } from "../../interactive/payload.js";
 import { createSubsystemLogger } from "../../logging/subsystem.js";
+import type { LocalMediaRoot } from "../../media/local-media-access.js";
 import { getAgentScopedMediaLocalRootsForSources } from "../../media/local-roots.js";
 import { getGlobalHookRunner } from "../../plugins/hook-runner-global.js";
 import { throwIfAborted } from "./abort.js";
@@ -129,7 +131,7 @@ type ChannelHandlerParams = {
   gifPlayback?: boolean;
   forceDocument?: boolean;
   silent?: boolean;
-  mediaLocalRoots?: readonly string[];
+  mediaLocalRoots?: readonly LocalMediaRoot[];
   gatewayClientScopes?: readonly string[];
 };
 
@@ -561,10 +563,18 @@ async function deliverOutboundPayloadsCore(
   const accountId = params.accountId;
   const deps = params.deps;
   const abortSignal = params.abortSignal;
+  const sandboxSessionKey = params.session?.key ?? params.mirror?.sessionKey;
+  const ignoreConfiguredRoots = sandboxSessionKey
+    ? resolveSandboxRuntimeStatus({
+        cfg,
+        sessionKey: sandboxSessionKey,
+      }).sandboxed
+    : false;
   const mediaLocalRoots = getAgentScopedMediaLocalRootsForSources({
     cfg,
     agentId: params.session?.agentId ?? params.mirror?.agentId,
     mediaSources: collectPayloadMediaSources(payloads),
+    ignoreConfiguredRoots,
   });
   const results: OutboundDeliveryResult[] = [];
   const handler = await createChannelHandler({

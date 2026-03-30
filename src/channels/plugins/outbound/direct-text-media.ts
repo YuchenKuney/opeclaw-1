@@ -8,6 +8,7 @@ import {
 import { chunkText } from "../../../auto-reply/chunk.js";
 import type { OpenClawConfig } from "../../../config/config.js";
 import type { OutboundSendDeps } from "../../../infra/outbound/deliver.js";
+import type { LocalMediaRoot } from "../../../media/local-media-access.js";
 import { resolveChannelMediaMaxBytes } from "../media-limits.js";
 import type { ChannelOutboundAdapter } from "../types.js";
 
@@ -16,7 +17,7 @@ type DirectSendOptions = {
   accountId?: string | null;
   replyToId?: string | null;
   mediaUrl?: string;
-  mediaLocalRoots?: readonly string[];
+  mediaLocalRoots?: readonly LocalMediaRoot[];
   maxBytes?: number;
 };
 
@@ -79,7 +80,7 @@ export function createDirectTextMediaOutbound<
     deps?: OutboundSendDeps;
     replyToId?: string | null;
     mediaUrl?: string;
-    mediaLocalRoots?: readonly string[];
+    mediaLocalRoots?: readonly LocalMediaRoot[];
     buildOptions: (params: DirectSendOptions) => TOpts;
   }) => {
     const send = params.resolveSender(sendParams.deps);

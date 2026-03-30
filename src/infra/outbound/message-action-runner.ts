@@ -1,5 +1,6 @@
 import type { AgentToolResult } from "@mariozechner/pi-agent-core";
 import { resolveSessionAgentId } from "../../agents/agent-scope.js";
+import { resolveSandboxRuntimeStatus } from "../../agents/sandbox/runtime-status.js";
 import {
   readNumberParam,
   readStringArrayParam,
@@ -15,6 +16,7 @@ import type {
 } from "../../channels/plugins/types.js";
 import type { OpenClawConfig } from "../../config/config.js";
 import { hasInteractiveReplyBlocks, hasReplyPayloadContent } from "../../interactive/payload.js";
+import type { LocalMediaRoot } from "../../media/local-media-access.js";
 import {
   getAgentScopedMediaLocalRoots,
   getAgentScopedMediaLocalRootsForSources,
@@ -272,7 +274,8 @@ type ResolvedActionContext = {
   cfg: OpenClawConfig;
   params: Record<string, unknown>;
   channel: ChannelId;
-  mediaLocalRoots: readonly string[];
+  mediaLocalRoots: readonly LocalMediaRoot[];
+  ignoreConfiguredRootsForMedia?: boolean;
   accountId?: string | null;
   dryRun: boolean;
   gateway?: MessageActionRunnerGateway;
@@ -388,6 +391,7 @@ async function handleSendAction(ctx: ResolvedActionContext): Promise<MessageActi
     gateway,
     input,
     agentId,
+    ignoreConfiguredRootsForMedia,
     resolvedTarget,
     abortSignal,
   } = ctx;
@@ -518,6 +522,7 @@ async function handleSendAction(ctx: ResolvedActionContext): Promise<MessageActi
       channel,
       params,
       agentId,
+      ignoreConfiguredRootsForMedia,
       accountId: accountId ?? undefined,
       gateway,
       toolContext: input.toolContext,
@@ -734,6 +739,14 @@ export async function runMessageAction(
     params.accountId = accountId;
   }
   const dryRun = Boolean(input.dryRun ?? readBooleanParam(params, "dryRun"));
+  const ignoreConfiguredRootsForMedia =
+    Boolean(input.sandboxRoot) ||
+    (input.sessionKey
+      ? resolveSandboxRuntimeStatus({
+          cfg,
+          sessionKey: input.sessionKey,
+        }).sandboxed
+      : false);
   const normalizationPolicy = resolveAttachmentMediaPolicy({
     sandboxRoot: input.sandboxRoot,
     mediaLocalRoots: getAgentScopedMediaLocalRoots(cfg, resolvedAgentId),
@@ -748,6 +761,7 @@ export async function runMessageAction(
     cfg,
     agentId: resolvedAgentId,
     mediaSources: collectActionMediaSourceHints(params),
+    ignoreConfiguredRoots: ignoreConfiguredRootsForMedia,
   });
   const mediaPolicy = resolveAttachmentMediaPolicy({
     sandboxRoot: input.sandboxRoot,
@@ -792,6 +806,7 @@ export async function runMessageAction(
       params,
       channel,
       mediaLocalRoots,
+      ignoreConfiguredRootsForMedia,
       accountId,
       dryRun,
       gateway,

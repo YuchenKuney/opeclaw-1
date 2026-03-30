@@ -2,6 +2,7 @@ import { type Block, type KnownBlock, type WebClient } from "@slack/web-api";
 import { loadConfig, type OpenClawConfig } from "openclaw/plugin-sdk/config-runtime";
 import { resolveMarkdownTableMode } from "openclaw/plugin-sdk/config-runtime";
 import { withTrustedEnvProxyGuardedFetchMode } from "openclaw/plugin-sdk/fetch-runtime";
+import type { LocalMediaRoot } from "openclaw/plugin-sdk/media-runtime";
 import { resolveTextChunksWithFallback } from "openclaw/plugin-sdk/reply-payload";
 import {
   chunkMarkdownTextWithMode,
@@ -51,7 +52,7 @@ type SlackSendOpts = {
   mediaUrl?: string;
   uploadFileName?: string;
   uploadTitle?: string;
-  mediaLocalRoots?: readonly string[];
+  mediaLocalRoots?: readonly LocalMediaRoot[];
   client?: WebClient;
   threadTs?: string;
   identity?: SlackSendIdentity;
@@ -232,7 +233,7 @@ async function uploadSlackFile(params: {
   mediaUrl: string;
   uploadFileName?: string;
   uploadTitle?: string;
-  mediaLocalRoots?: readonly string[];
+  mediaLocalRoots?: readonly LocalMediaRoot[];
   caption?: string;
   threadTs?: string;
   maxBytes?: number;

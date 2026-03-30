@@ -434,7 +434,7 @@ export const googlechatPlugin = createChatChannelPlugin({
             })
           : await loadWebMedia(mediaUrl, {
               maxBytes: effectiveMaxBytes,
-              localRoots: mediaLocalRoots?.length ? mediaLocalRoots : undefined,
+              localRoots: mediaLocalRoots === undefined ? undefined : mediaLocalRoots,
             });
         const { sendGoogleChatMessage, uploadGoogleChatAttachment } =
           await loadGoogleChatChannelRuntime();

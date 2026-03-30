@@ -6,10 +6,11 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { logWarn } from "../logger.js";
+import { resolvePathViaExistingAncestor } from "./boundary-path.js";
 import { sameFileIdentity } from "./file-identity.js";
-import { runPinnedWriteHelper } from "./fs-pinned-write-helper.js";
+import { runPinnedUnlinkHelper, runPinnedWriteHelper } from "./fs-pinned-write-helper.js";
 import { expandHomePrefix } from "./home-dir.js";
-import { assertNoPathAliasEscape } from "./path-alias-guards.js";
+import { assertNoPathAliasEscape, PATH_ALIAS_POLICIES } from "./path-alias-guards.js";
 import {
   hasNodeErrorCode,
   isNotFoundPathError,
@@ -67,6 +68,10 @@ const OPEN_APPEND_CREATE_FLAGS =
   (SUPPORTS_NOFOLLOW ? fsConstants.O_NOFOLLOW : 0);
 
 const ensureTrailingSep = (value: string) => (value.endsWith(path.sep) ? value : value + path.sep);
+
+async function resolveRootDirViaExistingAncestor(rootDir: string): Promise<string> {
+  return path.resolve(await resolvePathViaExistingAncestor(rootDir));
+}
 
 async function expandRelativePathWithHome(relativePath: string): Promise<string> {
   let home = process.env.HOME || process.env.USERPROFILE || os.homedir();
@@ -156,15 +161,7 @@ async function resolvePathWithinRoot(params: {
   rootDir: string;
   relativePath: string;
 }): Promise<{ rootReal: string; rootWithSep: string; resolved: string }> {
-  let rootReal: string;
-  try {
-    rootReal = await fs.realpath(params.rootDir);
-  } catch (err) {
-    if (isNotFoundPathError(err)) {
-      throw new SafeOpenError("not-found", "root dir not found");
-    }
-    throw err;
-  }
+  const rootReal = await resolveRootDirViaExistingAncestor(params.rootDir);
   const rootWithSep = ensureTrailingSep(rootReal);
   const expanded = await expandRelativePathWithHome(params.relativePath);
   const resolved = path.resolve(rootWithSep, expanded);
@@ -560,6 +557,10 @@ export async function writeFileWithinRoot(params: {
     rootDir: params.rootDir,
     relativePath: params.relativePath,
   });
+  await ensurePinnedWriteRootDir({
+    rootReal: pinned.rootReal,
+    mkdir: params.mkdir !== false,
+  });
 
   const identity = await runPinnedWriteHelper({
     rootPath: pinned.rootReal,
@@ -617,6 +618,10 @@ export async function copyFileWithinRoot(params: {
       rootDir: params.rootDir,
       relativePath: params.relativePath,
     });
+    await ensurePinnedWriteRootDir({
+      rootReal: pinned.rootReal,
+      mkdir: params.mkdir !== false,
+    });
     const sourceStream = source.handle.createReadStream();
     const identity = await runPinnedWriteHelper({
       rootPath: pinned.rootReal,
@@ -659,6 +664,41 @@ export async function writeFileFromPathWithinRoot(params: {
     mkdir: params.mkdir,
     rejectSourceHardlinks: true,
   });
+}
+
+export async function removeFileWithinRoot(params: {
+  rootDir: string;
+  relativePath: string;
+}): Promise<void> {
+  if (process.platform === "win32") {
+    await removeFileWithinRootLegacy(params);
+    return;
+  }
+
+  const pinned = await resolvePinnedDeleteTargetWithinRoot(params);
+  try {
+    await runPinnedUnlinkHelper({
+      rootPath: pinned.rootReal,
+      relativeParentPath: pinned.relativeParentPath,
+      basename: pinned.basename,
+    });
+  } catch (error) {
+    if (isPinnedUnlinkHelperStartupFailure(error)) {
+      await removeFileWithinRootLegacy(params);
+      return;
+    }
+    throw normalizePinnedUnlinkError(error);
+  }
+
+  try {
+    await fs.lstat(pinned.targetPath);
+    throw new SafeOpenError("path-mismatch", "path still exists after unlink");
+  } catch (err) {
+    if (isNotFoundPathError(err)) {
+      return;
+    }
+    throw err;
+  }
 }
 
 async function resolvePinnedWriteTargetWithinRoot(params: {
@@ -724,6 +764,71 @@ async function resolvePinnedWriteTargetWithinRoot(params: {
   };
 }
 
+async function ensurePinnedWriteRootDir(params: {
+  rootReal: string;
+  mkdir: boolean;
+}): Promise<void> {
+  try {
+    const stat = await fs.stat(params.rootReal);
+    if (!stat.isDirectory()) {
+      throw new SafeOpenError("invalid-path", "root path is not a directory");
+    }
+    return;
+  } catch (err) {
+    if (!isNotFoundPathError(err)) {
+      throw err;
+    }
+  }
+
+  if (!params.mkdir) {
+    throw new SafeOpenError("not-found", "root dir not found");
+  }
+
+  await fs.mkdir(params.rootReal, { recursive: true });
+}
+
+async function resolvePinnedDeleteTargetWithinRoot(params: {
+  rootDir: string;
+  relativePath: string;
+}): Promise<{
+  rootReal: string;
+  targetPath: string;
+  relativeParentPath: string;
+  basename: string;
+}> {
+  const { rootReal, resolved } = await resolvePathWithinRoot(params);
+  try {
+    await assertNoPathAliasEscape({
+      absolutePath: resolved,
+      rootPath: rootReal,
+      boundaryLabel: "root",
+      policy: PATH_ALIAS_POLICIES.unlinkTarget,
+    });
+  } catch (err) {
+    throw new SafeOpenError("invalid-path", "path alias escape blocked", { cause: err });
+  }
+
+  const relativeResolved = path.relative(rootReal, resolved);
+  if (relativeResolved.startsWith("..") || path.isAbsolute(relativeResolved)) {
+    throw new SafeOpenError("outside-workspace", "file is outside workspace root");
+  }
+  const relativePosix = relativeResolved
+    ? relativeResolved.split(path.sep).join(path.posix.sep)
+    : "";
+  const basename = path.posix.basename(relativePosix);
+  if (!basename || basename === "." || basename === "/") {
+    throw new SafeOpenError("invalid-path", "invalid target path");
+  }
+
+  return {
+    rootReal,
+    targetPath: resolved,
+    relativeParentPath:
+      path.posix.dirname(relativePosix) === "." ? "" : path.posix.dirname(relativePosix),
+    basename,
+  };
+}
+
 function normalizePinnedWriteError(error: unknown): Error {
   if (error instanceof SafeOpenError) {
     return error;
@@ -731,6 +836,29 @@ function normalizePinnedWriteError(error: unknown): Error {
   return new SafeOpenError("invalid-path", "path is not a regular file under root", {
     cause: error instanceof Error ? error : undefined,
   });
+}
+
+function normalizePinnedUnlinkError(error: unknown): Error {
+  if (error instanceof SafeOpenError) {
+    return error;
+  }
+  if (
+    error instanceof Error &&
+    !/^Pinned unlink helper failed to start:/i.test(error.message) &&
+    /no such file or directory|enoent/i.test(error.message)
+  ) {
+    return new SafeOpenError("not-found", "file not found", { cause: error });
+  }
+  if (error instanceof Error && /^Pinned unlink helper failed to start:/i.test(error.message)) {
+    return new SafeOpenError("invalid-path", error.message, { cause: error });
+  }
+  return new SafeOpenError("invalid-path", "path is not a regular file under root", {
+    cause: error instanceof Error ? error : undefined,
+  });
+}
+
+function isPinnedUnlinkHelperStartupFailure(error: unknown): boolean {
+  return error instanceof Error && /^Pinned unlink helper failed to start:/i.test(error.message);
 }
 
 async function writeFileWithinRootLegacy(params: {
@@ -855,5 +983,20 @@ async function copyFileWithinRootLegacy(
     if (target && !targetClosedByUs) {
       await target.handle.close().catch(() => {});
     }
+  }
+}
+
+async function removeFileWithinRootLegacy(params: {
+  rootDir: string;
+  relativePath: string;
+}): Promise<void> {
+  const target = await resolvePinnedDeleteTargetWithinRoot(params);
+  try {
+    await fs.rm(target.targetPath);
+  } catch (err) {
+    if (isNotFoundPathError(err)) {
+      throw new SafeOpenError("not-found", "file not found");
+    }
+    throw err;
   }
 }

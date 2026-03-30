@@ -162,6 +162,39 @@ describe("googlechatPlugin outbound sendMedia", () => {
     });
   });
 
+  it("preserves explicit empty mediaLocalRoots for outbound local sends", async () => {
+    const { loadWebMedia, fetchRemoteMedia } = setupRuntimeMediaMocks({
+      loadFileName: "image.png",
+      loadBytes: "image-bytes",
+    });
+
+    uploadGoogleChatAttachmentMock.mockResolvedValue({
+      attachmentUploadToken: "token-empty",
+    });
+    sendGoogleChatMessageMock.mockResolvedValue({
+      messageName: "spaces/AAA/messages/msg-empty",
+    });
+
+    const cfg = createGoogleChatCfg();
+
+    await googlechatPlugin.outbound?.sendMedia?.({
+      cfg,
+      to: "spaces/AAA",
+      text: "",
+      mediaUrl: "/tmp/workspace/image.png",
+      mediaLocalRoots: [],
+      accountId: "default",
+    });
+
+    expect(loadWebMedia).toHaveBeenCalledWith(
+      "/tmp/workspace/image.png",
+      expect.objectContaining({
+        localRoots: [],
+      }),
+    );
+    expect(fetchRemoteMedia).not.toHaveBeenCalled();
+  });
+
   it("keeps remote URL media fetch on fetchRemoteMedia with maxBytes cap", async () => {
     const { loadWebMedia, fetchRemoteMedia } = setupRuntimeMediaMocks({
       loadFileName: "unused.png",

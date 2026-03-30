@@ -1,6 +1,7 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { LocalMediaRoot } from "./local-media-access.js";
 import {
   appendLocalMediaParentRoots,
   getAgentScopedMediaLocalRoots,
@@ -12,6 +13,14 @@ function normalizeHostPath(value: string): string {
   return path.normalize(path.resolve(value));
 }
 
+function normalizeMediaRootPath(root: LocalMediaRoot): string {
+  return normalizeHostPath(typeof root === "string" ? root : root.path);
+}
+
+function asMediaRoots(roots: readonly LocalMediaRoot[]): readonly LocalMediaRoot[] {
+  return roots;
+}
+
 describe("local media roots", () => {
   function withStateDir<T>(stateDir: string, run: () => T): T {
     vi.stubEnv("OPENCLAW_STATE_DIR", stateDir);
@@ -19,31 +28,31 @@ describe("local media roots", () => {
   }
 
   function expectNormalizedRootsContain(
-    roots: readonly string[],
+    roots: readonly LocalMediaRoot[],
     expectedRoots: readonly string[],
   ) {
-    const normalizedRoots = roots.map(normalizeHostPath);
+    const normalizedRoots = roots.map(normalizeMediaRootPath);
     expectedRoots.forEach((expectedRoot) => {
       expect(normalizedRoots).toContain(normalizeHostPath(expectedRoot));
     });
   }
 
   function expectNormalizedRootsExclude(
-    roots: readonly string[],
+    roots: readonly LocalMediaRoot[],
     excludedRoots: readonly string[],
   ) {
-    const normalizedRoots = roots.map(normalizeHostPath);
+    const normalizedRoots = roots.map(normalizeMediaRootPath);
     excludedRoots.forEach((excludedRoot) => {
       expect(normalizedRoots).not.toContain(normalizeHostPath(excludedRoot));
     });
   }
 
   function expectPicturesRootPresence(params: {
-    roots: readonly string[];
+    roots: readonly LocalMediaRoot[];
     shouldContainPictures: boolean;
     picturesRoot?: string;
   }) {
-    const normalizedRoots = params.roots.map(normalizeHostPath);
+    const normalizedRoots = params.roots.map(normalizeMediaRootPath);
     const picturesRoot = normalizeHostPath(params.picturesRoot ?? "/Users/peter/Pictures");
     if (params.shouldContainPictures) {
       expect(normalizedRoots).toContain(picturesRoot);
@@ -54,7 +63,7 @@ describe("local media roots", () => {
 
   function expectAgentMediaRootsCase(params: {
     stateDir: string;
-    getRoots: () => readonly string[];
+    getRoots: () => readonly LocalMediaRoot[];
     expectedContained?: readonly string[];
     expectedExcluded?: readonly string[];
     minLength?: number;
@@ -70,7 +79,6 @@ describe("local media roots", () => {
       expect(roots.length).toBeGreaterThanOrEqual(params.minLength);
     }
   }
-
   afterEach(() => {
     vi.unstubAllEnvs();
   });
@@ -99,6 +107,42 @@ describe("local media roots", () => {
       expectedExcluded: expectedExcluded.map((suffix) => path.join(stateDir, suffix)),
       minLength,
     });
+  });
+
+  it("uses configured fs roots for direct agent-scoped media roots", () => {
+    const roots = getAgentScopedMediaLocalRoots(
+      {
+        tools: {
+          fs: {
+            roots: [{ path: "/packs/shared/manual.pdf", kind: "file", access: "ro" }],
+          },
+        },
+      },
+      "ops",
+    );
+
+    expect(asMediaRoots(roots)).toEqual([
+      {
+        path: normalizeHostPath("/packs/shared/manual.pdf"),
+        kind: "file",
+        access: "ro",
+      },
+    ]);
+  });
+
+  it("preserves empty configured fs roots as direct deny-all media roots", () => {
+    const roots = getAgentScopedMediaLocalRoots(
+      {
+        tools: {
+          fs: {
+            roots: [],
+          },
+        },
+      },
+      "ops",
+    );
+
+    expect(roots).toEqual([]);
   });
 
   it("adds concrete parent roots for local media sources without widening to filesystem root", () => {
@@ -166,5 +210,91 @@ describe("local media roots", () => {
       }),
     );
     expectPicturesRootPresence({ roots, shouldContainPictures });
+  });
+
+  it("keeps media roots strict when workspaceOnly and roots are both set", () => {
+    const stateDir = path.join("/tmp", "openclaw-mixed-media-roots-state");
+    vi.stubEnv("OPENCLAW_STATE_DIR", stateDir);
+
+    const strictRoots = getAgentScopedMediaLocalRootsForSources({
+      cfg: {
+        tools: {
+          fs: {
+            workspaceOnly: true,
+            roots: [{ path: "/packs/shared", kind: "dir", access: "ro" }],
+          },
+        },
+      },
+      agentId: "ops",
+      mediaSources: ["/Users/peter/Pictures/photo.png"],
+    });
+
+    expect(asMediaRoots(strictRoots).map(normalizeMediaRootPath)).not.toContain(
+      normalizeHostPath("/Users/peter/Pictures"),
+    );
+  });
+
+  it("uses configured fs roots for outbound media sources instead of widening by source parent", () => {
+    const roots = getAgentScopedMediaLocalRootsForSources({
+      cfg: {
+        tools: {
+          fs: {
+            roots: [{ path: "/packs/shared/file.txt", kind: "file", access: "ro" }],
+          },
+        },
+      },
+      agentId: "ops",
+      mediaSources: ["/Users/peter/Pictures/photo.png"],
+    });
+
+    expect(asMediaRoots(roots)).toEqual([
+      {
+        path: normalizeHostPath("/packs/shared/file.txt"),
+        kind: "file",
+        access: "ro",
+      },
+    ]);
+    expect(asMediaRoots(roots).map(normalizeMediaRootPath)).not.toContain(
+      normalizeHostPath("/Users/peter/Pictures"),
+    );
+  });
+
+  it("preserves empty fs roots as deny-all for outbound media sources", () => {
+    const roots = getAgentScopedMediaLocalRootsForSources({
+      cfg: {
+        tools: {
+          fs: {
+            roots: [],
+          },
+        },
+      },
+      agentId: "ops",
+      mediaSources: ["/Users/peter/Pictures/photo.png"],
+    });
+
+    expect(roots).toEqual([]);
+  });
+
+  it("ignores configured fs roots for sandbox outbound media when requested", () => {
+    const stateDir = path.join("/tmp", "openclaw-sandbox-media-roots-state");
+    vi.stubEnv("OPENCLAW_STATE_DIR", stateDir);
+
+    const roots = getAgentScopedMediaLocalRootsForSources({
+      cfg: {
+        tools: {
+          fs: {
+            roots: [{ path: "/packs/shared/file.txt", kind: "file", access: "ro" }],
+          },
+        },
+      },
+      agentId: "ops",
+      mediaSources: [path.join(stateDir, "sandboxes", "agent-ops", "photo.png")],
+      ignoreConfiguredRoots: true,
+    });
+
+    expectNormalizedRootsContain(roots, [path.join(stateDir, "sandboxes")]);
+    expect(asMediaRoots(roots).map(normalizeMediaRootPath)).not.toContain(
+      normalizeHostPath("/packs/shared/file.txt"),
+    );
   });
 });

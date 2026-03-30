@@ -1,3 +1,4 @@
+import type { LocalMediaRoot } from "openclaw/plugin-sdk/media-runtime";
 import type { Style } from "./zca-constants.js";
 
 export type ZcaFriend = {
@@ -60,7 +61,7 @@ export type ZaloSendOptions = {
   mediaUrl?: string;
   caption?: string;
   isGroup?: boolean;
-  mediaLocalRoots?: readonly string[];
+  mediaLocalRoots?: readonly LocalMediaRoot[];
   textMode?: "markdown" | "plain";
   textChunkMode?: "length" | "newline";
   textChunkLimit?: number;

@@ -17,6 +17,7 @@ import {
   normalizePollInput,
   type PollInput,
 } from "openclaw/plugin-sdk/media-runtime";
+import type { LocalMediaRoot } from "openclaw/plugin-sdk/media-runtime";
 import { resolveTextChunksWithFallback } from "openclaw/plugin-sdk/reply-payload";
 import type { ChunkMode } from "openclaw/plugin-sdk/reply-runtime";
 import type { RetryRunner } from "openclaw/plugin-sdk/retry-runtime";
@@ -418,7 +419,7 @@ async function sendDiscordMedia(
   text: string,
   mediaUrl: string,
   filename: string | undefined,
-  mediaLocalRoots: readonly string[] | undefined,
+  mediaLocalRoots: readonly LocalMediaRoot[] | undefined,
   maxBytes: number | undefined,
   replyTo: string | undefined,
   request: DiscordRequest,

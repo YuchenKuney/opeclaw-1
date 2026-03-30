@@ -3,6 +3,7 @@ import type { AnyMessageContent, makeWASocket } from "@whiskeysockets/baileys";
 import type { NormalizedLocation } from "../../channels/location.js";
 import type { ChannelAgentTool } from "../../channels/plugins/types.core.js";
 import type { OpenClawConfig } from "../../config/config.js";
+import type { LocalMediaRoot } from "../../media/local-media-access.js";
 import type { PollInput } from "../../polls.js";
 import type { RuntimeEnv } from "../../runtime.js";
 import type { WebChannel } from "../../utils.js";
@@ -177,7 +178,7 @@ export type WhatsAppHeavyRuntimeModule = {
       verbose: boolean;
       cfg?: OpenClawConfig;
       mediaUrl?: string;
-      mediaLocalRoots?: readonly string[];
+      mediaLocalRoots?: readonly LocalMediaRoot[];
       gifPlayback?: boolean;
       accountId?: string;
     },

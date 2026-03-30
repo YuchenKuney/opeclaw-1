@@ -235,6 +235,35 @@ describe("executeSendAction", () => {
     });
   });
 
+  it("ignores configured fs roots for sandboxed plugin dispatch media", async () => {
+    mocks.dispatchChannelMessageAction.mockResolvedValue(pluginActionResult("msg-plugin"));
+
+    await executeSendAction({
+      ctx: {
+        cfg: {},
+        channel: "demo-outbound",
+        params: {
+          to: "channel:123",
+          message: "hello",
+          media: "/tmp/sandbox/image.png",
+        },
+        agentId: "agent-1",
+        ignoreConfiguredRootsForMedia: true,
+        dryRun: false,
+      },
+      to: "channel:123",
+      message: "hello",
+      mediaUrl: "/tmp/sandbox/image.png",
+    });
+
+    expect(mocks.getAgentScopedMediaLocalRootsForSources).toHaveBeenCalledWith({
+      cfg: {},
+      agentId: "agent-1",
+      mediaSources: ["/tmp/sandbox/image.png"],
+      ignoreConfiguredRoots: true,
+    });
+  });
+
   it("passes mirror idempotency keys through plugin-handled sends", async () => {
     await executePluginMirroredSend({
       mirror: {

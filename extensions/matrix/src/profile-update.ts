@@ -1,3 +1,4 @@
+import type { LocalMediaRoot } from "openclaw/plugin-sdk/media-runtime";
 import { updateMatrixOwnProfile } from "./matrix/actions/profile.js";
 import { updateMatrixAccountConfig, resolveMatrixConfigPath } from "./matrix/config-update.js";
 import { normalizeAccountId } from "./runtime-api.js";
@@ -24,7 +25,7 @@ export async function applyMatrixProfileUpdate(params: {
   displayName?: string;
   avatarUrl?: string;
   avatarPath?: string;
-  mediaLocalRoots?: readonly string[];
+  mediaLocalRoots?: readonly LocalMediaRoot[];
 }): Promise<MatrixProfileUpdateResult> {
   const runtime = getMatrixRuntime();
   const persistedCfg = runtime.config.loadConfig() as CoreConfig;
