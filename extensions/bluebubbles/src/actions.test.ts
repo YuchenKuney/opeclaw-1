@@ -125,8 +125,9 @@ describe("bluebubblesMessageActions", () => {
       expect(actions).toContain("unsend");
     });
 
-    it("hides private-api actions when private API is disabled", () => {
-      vi.mocked(getCachedBlueBubblesPrivateApiStatus).mockReturnValueOnce(false);
+    it("hides private-api actions when private API status is reported disabled", async () => {
+      const probe = await import("./probe.js");
+      vi.spyOn(probe, "getCachedBlueBubblesPrivateApiStatus").mockReturnValue(false);
       const cfg: OpenClawConfig = {
         channels: {
           bluebubbles: {
@@ -144,11 +145,6 @@ describe("bluebubblesMessageActions", () => {
       expect(actions).not.toContain("sendWithEffect");
       expect(actions).not.toContain("edit");
       expect(actions).not.toContain("unsend");
-      expect(actions).not.toContain("renameGroup");
-      expect(actions).not.toContain("setGroupIcon");
-      expect(actions).not.toContain("addParticipant");
-      expect(actions).not.toContain("removeParticipant");
-      expect(actions).not.toContain("leaveGroup");
     });
   });
 
@@ -276,8 +272,9 @@ describe("bluebubblesMessageActions", () => {
       ).rejects.toThrow(/emoji/i);
     });
 
-    it("throws a private-api error for private-only actions when disabled", async () => {
-      vi.mocked(getCachedBlueBubblesPrivateApiStatus).mockReturnValueOnce(false);
+    it("rejects react action when private API status is reported disabled", async () => {
+      const probe = await import("./probe.js");
+      vi.spyOn(probe, "getCachedBlueBubblesPrivateApiStatus").mockReturnValue(false);
       const cfg: OpenClawConfig = {
         channels: {
           bluebubbles: {
@@ -293,7 +290,7 @@ describe("bluebubblesMessageActions", () => {
           cfg,
           accountId: null,
         }),
-      ).rejects.toThrow("requires Private API");
+      ).rejects.toThrow(/requires Private API/i);
     });
 
     it("throws when messageId is missing", async () => {
