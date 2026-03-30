@@ -38,25 +38,51 @@ import {
   parseSystemdExecStart,
 } from "./systemd-unit.js";
 
-function resolveSystemdUnitPathForName(env: GatewayServiceEnv, name: string): string {
-  const home = toPosixPath(resolveHomeDir(env));
-  return path.posix.join(home, ".config", "systemd", "user", `${name}.service`);
+async function resolveSystemdEffectiveHome(env: GatewayServiceEnv): Promise<string> {
+  const sudoUser = env.SUDO_USER?.trim();
+  if (sudoUser && sudoUser !== "root") {
+    try {
+      const result = await execFileUtf8("getent", ["passwd", sudoUser]);
+      if (result.code === 0) {
+        const fields = result.stdout.trim().split(":");
+        const homeField = fields[5]?.trim();
+        if (homeField) {
+          return homeField;
+        }
+      }
+    } catch {}
+    return `/home/${sudoUser}`;
+  }
+  return resolveHomeDir(env);
 }
+
+function resolveSystemdUnitPathForName(home: string, name: string): string {
+  return path.posix.join(toPosixPath(home), ".config", "systemd", "user", `${name}.service`);
+}
+
+const VALID_UNIT_NAME = /^[a-zA-Z0-9_.\-@]+$/;
 
 function resolveSystemdServiceName(env: GatewayServiceEnv): string {
   const override = env.OPENCLAW_SYSTEMD_UNIT?.trim();
   if (override) {
-    return override.endsWith(".service") ? override.slice(0, -".service".length) : override;
+    const name = override.endsWith(".service") ? override.slice(0, -".service".length) : override;
+    if (!VALID_UNIT_NAME.test(name)) {
+      throw new Error(
+        `Invalid OPENCLAW_SYSTEMD_UNIT: "${override}" contains disallowed characters (/, .., or special chars)`,
+      );
+    }
+    return name;
   }
   return resolveGatewaySystemdServiceName(env.OPENCLAW_PROFILE);
 }
 
-function resolveSystemdUnitPath(env: GatewayServiceEnv): string {
-  return resolveSystemdUnitPathForName(env, resolveSystemdServiceName(env));
+async function resolveSystemdUnitPath(env: GatewayServiceEnv): Promise<string> {
+  const home = await resolveSystemdEffectiveHome(env);
+  return resolveSystemdUnitPathForName(home, resolveSystemdServiceName(env));
 }
 
-export function resolveSystemdUserUnitPath(env: GatewayServiceEnv): string {
-  return resolveSystemdUnitPath(env);
+export async function resolveSystemdUserUnitPath(env: GatewayServiceEnv): Promise<string> {
+  return await resolveSystemdUnitPath(env);
 }
 
 export { enableSystemdUserLinger, readSystemdUserLingerStatus };
@@ -67,7 +93,7 @@ export type { SystemdUserLingerStatus };
 export async function readSystemdServiceExecStart(
   env: GatewayServiceEnv,
 ): Promise<GatewayServiceCommandConfig | null> {
-  const unitPath = resolveSystemdUnitPath(env);
+  const unitPath = await resolveSystemdUnitPath(env);
   try {
     const content = await fs.readFile(unitPath, "utf8");
     let execStart = "";
@@ -425,7 +451,8 @@ async function writeSystemdUnit({
 }: Omit<GatewayServiceInstallArgs, "stdout">): Promise<{ unitPath: string; backedUp: boolean }> {
   await assertSystemdAvailable(env);
 
-  const unitPath = resolveSystemdUnitPath(env);
+  const home = await resolveSystemdEffectiveHome(env);
+  const unitPath = resolveSystemdUnitPathForName(home, resolveSystemdServiceName(env));
   await fs.mkdir(path.dirname(unitPath), { recursive: true });
 
   // Preserve user customizations: back up existing unit file before overwriting.
@@ -447,6 +474,33 @@ async function writeSystemdUnit({
     environment,
   });
   await fs.writeFile(unitPath, unit, "utf8");
+
+  const sudoUser = env.SUDO_USER?.trim();
+  if (sudoUser && sudoUser !== "root") {
+    const unitDir = path.dirname(unitPath);
+    const expectedBase = path.posix.resolve(toPosixPath(home), ".config/systemd/user");
+    const resolvedDir = path.posix.resolve(toPosixPath(unitDir));
+    if (resolvedDir !== expectedBase && !resolvedDir.startsWith(`${expectedBase}/`)) {
+      throw new Error(
+        `Refusing chown: unit directory ${resolvedDir} is outside expected path ${expectedBase}`,
+      );
+    }
+
+    const chownTargets = [unitDir, unitPath];
+    const wantsDir = path.posix.join(resolvedDir, "default.target.wants");
+    await fs.mkdir(wantsDir, { recursive: true });
+    chownTargets.push(wantsDir);
+    if (backedUp) {
+      chownTargets.push(`${unitPath}.bak`);
+    }
+    const chownResult = await execFileUtf8("chown", [sudoUser, ...chownTargets]);
+    if (chownResult.code !== 0) {
+      throw new Error(
+        `Failed to restore ownership for ${sudoUser}: ${chownResult.stderr || chownResult.stdout}`.trim(),
+      );
+    }
+  }
+
   return { unitPath, backedUp };
 }
 
@@ -530,7 +584,7 @@ export async function uninstallSystemdService({
   const unitName = `${serviceName}.service`;
   await execSystemctlUser(env, ["disable", "--now", unitName]);
 
-  const unitPath = resolveSystemdUnitPath(env);
+  const unitPath = await resolveSystemdUnitPath(env);
   try {
     await fs.unlink(unitPath);
     stdout.write(`${formatLine("Removed systemd service", unitPath)}\n`);
@@ -584,7 +638,7 @@ export async function restartSystemdService({
 export async function isSystemdServiceEnabled(args: GatewayServiceEnvArgs): Promise<boolean> {
   const env = args.env ?? process.env;
   try {
-    await fs.access(resolveSystemdUnitPath(env));
+    await fs.access(await resolveSystemdUnitPath(env));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
       return false;
@@ -664,8 +718,9 @@ async function isSystemctlAvailable(env: GatewayServiceEnv): Promise<boolean> {
 export async function findLegacySystemdUnits(env: GatewayServiceEnv): Promise<LegacySystemdUnit[]> {
   const results: LegacySystemdUnit[] = [];
   const systemctlAvailable = await isSystemctlAvailable(env);
+  const home = await resolveSystemdEffectiveHome(env);
   for (const name of LEGACY_GATEWAY_SYSTEMD_SERVICE_NAMES) {
-    const unitPath = resolveSystemdUnitPathForName(env, name);
+    const unitPath = resolveSystemdUnitPathForName(home, name);
     let exists = false;
     try {
       await fs.access(unitPath);
