@@ -3,6 +3,10 @@ import { danger } from "openclaw/plugin-sdk/runtime-env";
 import type { RuntimeEnv } from "openclaw/plugin-sdk/runtime-env";
 import { ProxyAgent, fetch as undiciFetch } from "undici";
 
+function buildDiscordProxyRequest(input: RequestInfo | URL, init?: RequestInit): Request {
+  return new Request(input, init);
+}
+
 export function resolveDiscordRestFetch(
   proxyUrl: string | undefined,
   runtime: RuntimeEnv,
@@ -14,10 +18,9 @@ export function resolveDiscordRestFetch(
   try {
     const agent = new ProxyAgent(proxy);
     const fetcher = ((input: RequestInfo | URL, init?: RequestInit) =>
-      undiciFetch(input as string | URL, {
-        ...(init as Record<string, unknown>),
+      fetch(buildDiscordProxyRequest(input, init), {
         dispatcher: agent,
-      }) as unknown as Promise<Response>) as typeof fetch;
+      } as RequestInit & { dispatcher: ProxyAgent })) as typeof fetch;
     runtime.log?.("discord: rest proxy enabled");
     return wrapFetchWithAbortSignal(fetcher);
   } catch (err) {

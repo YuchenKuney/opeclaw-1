@@ -32,7 +32,7 @@ function createRequest(authorization?: string): IncomingMessage {
 }
 
 function createResponse() {
-  const res = {
+  const obj = {
     statusCode: 0,
     headers: {} as Record<string, string>,
     body: "",

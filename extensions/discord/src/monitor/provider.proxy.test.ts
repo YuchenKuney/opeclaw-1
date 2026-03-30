@@ -265,6 +265,7 @@ describe("createDiscordGatewayPlugin", () => {
     const runtime = createRuntime();
 
     const plugin = createDiscordGatewayPlugin({
+      accountId: "cherry",
       discordConfig: { proxy: "http://proxy.test:8080" },
       runtime,
       __testing: createProxyTestingOverrides(),
@@ -289,6 +290,7 @@ describe("createDiscordGatewayPlugin", () => {
     const runtime = createRuntime();
 
     const plugin = createDiscordGatewayPlugin({
+      accountId: "buddy",
       discordConfig: { proxy: "bad-proxy" },
       runtime,
     });
@@ -301,6 +303,7 @@ describe("createDiscordGatewayPlugin", () => {
   it("uses proxy fetch for gateway metadata lookup before registering", async () => {
     const runtime = createRuntime();
     const plugin = createDiscordGatewayPlugin({
+      accountId: "scholar",
       discordConfig: { proxy: "http://proxy.test:8080" },
       runtime,
       __testing: createProxyTestingOverrides(),
@@ -317,6 +320,27 @@ describe("createDiscordGatewayPlugin", () => {
       }),
     );
     expect(baseRegisterClientSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("stagger reconnect base delay deterministically by account id", () => {
+    const runtime = createRuntime();
+
+    const cherry = createDiscordGatewayPlugin({
+      accountId: "cherry",
+      discordConfig: {},
+      runtime,
+    }) as unknown as { options?: { reconnect?: { baseDelay?: number } } };
+    const buddy = createDiscordGatewayPlugin({
+      accountId: "buddy",
+      discordConfig: {},
+      runtime,
+    }) as unknown as { options?: { reconnect?: { baseDelay?: number } } };
+
+    expect(cherry.options?.reconnect?.baseDelay).toBeGreaterThanOrEqual(1000);
+    expect(cherry.options?.reconnect?.baseDelay).toBeLessThanOrEqual(2600);
+    expect(buddy.options?.reconnect?.baseDelay).toBeGreaterThanOrEqual(1000);
+    expect(buddy.options?.reconnect?.baseDelay).toBeLessThanOrEqual(2600);
+    expect(cherry.options?.reconnect?.baseDelay).not.toBe(buddy.options?.reconnect?.baseDelay);
   });
 
   it("maps body read failures to fetch failed", async () => {

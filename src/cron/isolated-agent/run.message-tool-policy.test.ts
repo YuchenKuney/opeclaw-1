@@ -32,17 +32,30 @@ function makeParams() {
 describe("runCronIsolatedAgentTurn message tool policy", () => {
   let previousFastTestEnv: string | undefined;
 
-  async function expectMessageToolDisabledForPlan(plan: {
-    requested: boolean;
-    mode: "none" | "announce";
-    channel?: string;
-    to?: string;
+  async function expectMessageToolPolicyForPlan(params: {
+    plan: {
+      requested: boolean;
+      mode: "none" | "announce";
+      channel?: string;
+      to?: string;
+    };
+    deliveryContract?: "cron-owned" | "shared";
+    expectedDisableMessageTool: boolean;
+    expectedRequireExplicitMessageTarget: boolean;
   }) {
     mockRunCronFallbackPassthrough();
-    resolveCronDeliveryPlanMock.mockReturnValue(plan);
-    await runCronIsolatedAgentTurn(makeParams());
+    resolveCronDeliveryPlanMock.mockReturnValue(params.plan);
+    await runCronIsolatedAgentTurn({
+      ...makeParams(),
+      ...(params.deliveryContract ? { deliveryContract: params.deliveryContract } : {}),
+    });
     expect(runEmbeddedPiAgentMock).toHaveBeenCalledTimes(1);
-    expect(runEmbeddedPiAgentMock.mock.calls[0]?.[0]?.disableMessageTool).toBe(true);
+    expect(runEmbeddedPiAgentMock.mock.calls[0]?.[0]?.disableMessageTool).toBe(
+      params.expectedDisableMessageTool,
+    );
+    expect(runEmbeddedPiAgentMock.mock.calls[0]?.[0]?.requireExplicitMessageTarget).toBe(
+      params.expectedRequireExplicitMessageTarget,
+    );
   }
 
   beforeEach(() => {
@@ -61,35 +74,73 @@ describe("runCronIsolatedAgentTurn message tool policy", () => {
     restoreFastTestEnv(previousFastTestEnv);
   });
 
-  it('disables the message tool when delivery.mode is "none"', async () => {
-    await expectMessageToolDisabledForPlan({
-      requested: false,
-      mode: "none",
+  it('keeps the message tool enabled for cron-owned runs when delivery.mode is "none"', async () => {
+    await expectMessageToolPolicyForPlan({
+      plan: {
+        requested: false,
+        mode: "none",
+      },
+      expectedDisableMessageTool: false,
+      expectedRequireExplicitMessageTarget: false,
     });
   });
 
-  it("disables the message tool when cron delivery is active", async () => {
-    await expectMessageToolDisabledForPlan({
-      requested: true,
-      mode: "announce",
-      channel: "telegram",
-      to: "123",
+  it("keeps the message tool enabled and requires an explicit target when cron delivery is active", async () => {
+    await expectMessageToolPolicyForPlan({
+      plan: {
+        requested: true,
+        mode: "announce",
+        channel: "telegram",
+        to: "123",
+      },
+      expectedDisableMessageTool: false,
+      expectedRequireExplicitMessageTarget: true,
+    });
+  });
+
+  it("keeps the message tool enabled when cron delivery target resolution fails", async () => {
+    resolveDeliveryTargetMock.mockResolvedValue({
+      ok: false,
+      channel: undefined,
+      to: undefined,
+      accountId: undefined,
+      error: new Error("missing target"),
+    });
+    await expectMessageToolPolicyForPlan({
+      plan: {
+        requested: true,
+        mode: "announce",
+        channel: "telegram",
+        to: "123",
+      },
+      expectedDisableMessageTool: false,
+      expectedRequireExplicitMessageTarget: false,
     });
   });
 
   it("keeps the message tool enabled for shared callers when delivery is not requested", async () => {
-    mockRunCronFallbackPassthrough();
-    resolveCronDeliveryPlanMock.mockReturnValue({
-      requested: false,
-      mode: "none",
-    });
-
-    await runCronIsolatedAgentTurn({
-      ...makeParams(),
+    await expectMessageToolPolicyForPlan({
+      plan: {
+        requested: false,
+        mode: "none",
+      },
       deliveryContract: "shared",
+      expectedDisableMessageTool: false,
+      expectedRequireExplicitMessageTarget: false,
     });
+  });
 
-    expect(runEmbeddedPiAgentMock).toHaveBeenCalledTimes(1);
-    expect(runEmbeddedPiAgentMock.mock.calls[0]?.[0]?.disableMessageTool).toBe(false);
+  it("keeps the previous shared-caller behavior when delivery is active", async () => {
+    await expectMessageToolPolicyForPlan({
+      plan: {
+        requested: true,
+        mode: "announce",
+        channel: "telegram",
+        to: "123",
+      },
+      deliveryContract: "shared",
+      expectedDisableMessageTool: true,
+      expectedRequireExplicitMessageTarget: true,
+    });
   });
 });

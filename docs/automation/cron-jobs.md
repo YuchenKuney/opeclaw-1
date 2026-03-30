@@ -197,8 +197,9 @@ Delivery config:
 - `delivery.to`: channel-specific target (announce) or webhook URL (webhook mode).
 - `delivery.bestEffort`: avoid failing the job if announce delivery fails.
 
-Announce delivery suppresses messaging tool sends for the run; use `delivery.channel`/`delivery.to`
-to target the chat instead. When `delivery.mode = "none"`, no summary is posted to the main session.
+For cron-owned isolated runs, announce delivery does not disable the message tool. This lets the
+job send attachments or richer payloads itself, as long as it uses an explicit
+`channel`/`target`. When `delivery.mode = "none"`, no summary is posted to the main session.
 
 If `delivery` is omitted for isolated jobs, OpenClaw defaults to `announce`.
 
@@ -212,12 +213,33 @@ Behavior details:
 - Content: delivery uses the isolated run's outbound payloads (text/media) with normal chunking and
   channel formatting.
 - Heartbeat-only responses (`HEARTBEAT_OK` with no real content) are not delivered.
+- Cron-owned isolated runs may still use the message tool for explicit sends (for example media,
+  attachments, or channel-specific UI). When they do, include an explicit `channel` and `target`.
 - If the isolated run already sent a message to the same target via the message tool, delivery is
   skipped to avoid duplicates.
 - Missing or invalid delivery targets fail the job unless `delivery.bestEffort = true`.
 - A short summary is posted to the main session only when `delivery.mode = "announce"`.
 - The main-session summary respects `wakeMode`: `now` triggers an immediate heartbeat and
   `next-heartbeat` waits for the next scheduled heartbeat.
+
+#### Media-first isolated cron pattern
+
+For isolated jobs that must send media themselves:
+
+1. Use the message tool with an explicit `channel` and `target`.
+2. For each file, pass `filePath`/`mediaUrl` and any accompanying text in the same send.
+3. After all explicit sends succeed, return exactly `NO_REPLY`.
+
+This is the recommended pattern for Discord image/video jobs, because it avoids relying on the
+automatic announce summary path for attachment delivery.
+
+Example:
+
+```text
+Use the message tool to send the image to channel:1478088708250009683 on Discord with accountId
+"cherry". Include the caption in the same send. After the image and video are both sent
+successfully, reply with NO_REPLY.
+```
 
 #### Webhook delivery flow
 

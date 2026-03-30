@@ -311,12 +311,25 @@ File attachments:
 - `file` blocks must point to an attachment reference (`attachment://<filename>`)
 - Provide the attachment via `media`/`path`/`filePath` (single file); use `media-gallery` for multiple files
 - Use `filename` to override the upload name when it should match the attachment reference
+- When a send includes a single file plus text-only components (`components.text` and/or `text`
+  blocks), OpenClaw automatically falls back to a classic Discord attachment message so the media
+  renders like a normal upload in Discord clients.
+- Reserve full components v2 + `file` blocks for cases that truly need richer component layouts
+  (`actions`, `section`, reusable controls, etc.).
+
+Cron / isolated-session recommendation:
+
+- For isolated cron runs that must deliver media themselves, call the message tool with an explicit
+  `channel` and `target`, send the media file in that same call, then return `NO_REPLY`.
+- If cron announce delivery is also configured, OpenClaw suppresses the duplicate announce when the
+  message tool already sent to the same target.
 
 Modal forms:
 
 - Add `components.modal` with up to 5 fields
 - Field types: `text`, `checkbox`, `radio`, `select`, `role-select`, `user-select`
 - OpenClaw adds a trigger button automatically
+- Set `components.bindSession: false` when a proactive form should feed the chat's normal session instead of the sender's isolated session
 
 Example:
 
@@ -328,6 +341,7 @@ Example:
   message: "Optional fallback text",
   components: {
     reusable: true,
+    bindSession: false,
     text: "Choose a path",
     blocks: [
       {
@@ -1001,6 +1015,8 @@ OpenClaw uses Discord components v2 for exec approvals and cross-context markers
 - `channels.discord.ui.components.accentColor` sets the accent color used by Discord component containers (hex).
 - Set per account with `channels.discord.accounts.<id>.ui.components.accentColor`.
 - `embeds` are ignored when components v2 are present.
+- For media delivery, prefer the compatibility path above unless you specifically need a v2 file
+  component layout.
 
 Example:
 

@@ -1117,6 +1117,7 @@
                   "automation/hooks",
                   "automation/standing-orders",
                   "automation/cron-jobs",
+                  "automation/discord-media-delivery",
                   "automation/cron-vs-heartbeat",
                   "automation/troubleshooting",
                   "automation/webhook",

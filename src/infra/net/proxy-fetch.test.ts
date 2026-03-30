@@ -13,9 +13,9 @@ const ORIGINAL_PROXY_ENV = Object.fromEntries(
   PROXY_ENV_KEYS.map((key) => [key, process.env[key]]),
 ) as Record<(typeof PROXY_ENV_KEYS)[number], string | undefined>;
 
-const { ProxyAgent, EnvHttpProxyAgent, undiciFetch, proxyAgentSpy, envAgentSpy, getLastAgent } =
+const { ProxyAgent, EnvHttpProxyAgent, globalFetch, proxyAgentSpy, envAgentSpy, getLastAgent } =
   vi.hoisted(() => {
-    const undiciFetch = vi.fn();
+    const globalFetch = vi.fn();
     const proxyAgentSpy = vi.fn();
     const envAgentSpy = vi.fn();
     class ProxyAgent {
@@ -38,7 +38,7 @@ const { ProxyAgent, EnvHttpProxyAgent, undiciFetch, proxyAgentSpy, envAgentSpy, 
     return {
       ProxyAgent,
       EnvHttpProxyAgent,
-      undiciFetch,
+      globalFetch,
       proxyAgentSpy,
       envAgentSpy,
       getLastAgent: () => ProxyAgent.lastCreated,
@@ -50,7 +50,6 @@ const mockedModuleIds = ["undici"] as const;
 vi.mock("undici", () => ({
   ProxyAgent,
   EnvHttpProxyAgent,
-  fetch: undiciFetch,
 }));
 
 let getProxyUrlFromFetch: typeof import("./proxy-fetch.js").getProxyUrlFromFetch;
@@ -82,30 +81,52 @@ describe("makeProxyFetch", () => {
       await import("./proxy-fetch.js"));
   });
 
-  it("uses undici fetch with ProxyAgent dispatcher", async () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("uses global fetch with ProxyAgent dispatcher", async () => {
     const proxyUrl = "http://proxy.test:8080";
-    undiciFetch.mockResolvedValue({ ok: true });
+    globalFetch.mockResolvedValue({ ok: true });
 
     const proxyFetch = makeProxyFetch(proxyUrl);
     expect(proxyAgentSpy).not.toHaveBeenCalled();
     await proxyFetch("https://api.example.com/v1/audio");
 
+    const request = globalFetch.mock.calls[0]?.[0] as Request;
     expect(proxyAgentSpy).toHaveBeenCalledWith(proxyUrl);
-    expect(undiciFetch).toHaveBeenCalledWith(
-      "https://api.example.com/v1/audio",
+    expect(request).toBeInstanceOf(Request);
+    expect(request.url).toBe("https://api.example.com/v1/audio");
+    expect(globalFetch).toHaveBeenCalledWith(
+      request,
       expect.objectContaining({ dispatcher: getLastAgent() }),
     );
   });
 
+  it("materializes multipart content-type before proxy dispatch", async () => {
+    const proxyFetch = makeProxyFetch("http://proxy.test:8080");
+    const form = new FormData();
+    form.append("file", new Blob(["hello"]), "smoke.txt");
+    globalFetch.mockResolvedValue({ ok: true });
+
+    await proxyFetch("https://api.example.com/upload", {
+      method: "POST",
+      body: form,
+    });
+
+    const request = globalFetch.mock.calls[0]?.[0] as Request;
+    expect(request.headers.get("content-type")).toContain("multipart/form-data");
+  });
+
   it("reuses the same ProxyAgent across calls", async () => {
-    undiciFetch.mockResolvedValue({ ok: true });
+    globalFetch.mockResolvedValue({ ok: true });
 
     const proxyFetch = makeProxyFetch("http://proxy.test:8080");
 
     await proxyFetch("https://api.example.com/one");
-    const firstDispatcher = undiciFetch.mock.calls[0]?.[1]?.dispatcher;
+    const firstDispatcher = globalFetch.mock.calls[0]?.[1]?.dispatcher;
     await proxyFetch("https://api.example.com/two");
-    const secondDispatcher = undiciFetch.mock.calls[1]?.[1]?.dispatcher;
+    const secondDispatcher = globalFetch.mock.calls[1]?.[1]?.dispatcher;
 
     expect(proxyAgentSpy).toHaveBeenCalledOnce();
     expect(secondDispatcher).toBe(firstDispatcher);
@@ -137,11 +158,14 @@ describe("getProxyUrlFromFetch", () => {
 describe("resolveProxyFetchFromEnv", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.stubGlobal("fetch", globalFetch);
     vi.unstubAllEnvs();
     clearProxyEnv();
   });
+
   afterEach(() => {
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
     restoreProxyEnv();
   });
 
@@ -150,7 +174,7 @@ describe("resolveProxyFetchFromEnv", () => {
   });
 
   it("returns proxy fetch using EnvHttpProxyAgent when HTTPS_PROXY is set", async () => {
-    undiciFetch.mockResolvedValue({ ok: true });
+    globalFetch.mockResolvedValue({ ok: true });
 
     const fetchFn = resolveProxyFetchFromEnv({
       HTTP_PROXY: "",
@@ -160,8 +184,10 @@ describe("resolveProxyFetchFromEnv", () => {
     expect(envAgentSpy).toHaveBeenCalled();
 
     await fetchFn!("https://api.example.com");
-    expect(undiciFetch).toHaveBeenCalledWith(
-      "https://api.example.com",
+    const request = globalFetch.mock.calls[0]?.[0] as Request;
+    expect(request.url).toBe("https://api.example.com/");
+    expect(globalFetch).toHaveBeenCalledWith(
+      request,
       expect.objectContaining({ dispatcher: EnvHttpProxyAgent.lastCreated }),
     );
   });

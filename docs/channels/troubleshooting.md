@@ -58,11 +58,12 @@ Full troubleshooting: [/channels/telegram#troubleshooting](/channels/telegram#tr
 
 ### Discord failure signatures
 
-| Symptom                         | Fastest check                       | Fix                                                       |
-| ------------------------------- | ----------------------------------- | --------------------------------------------------------- |
-| Bot online but no guild replies | `openclaw channels status --probe`  | Allow guild/channel and verify message content intent.    |
-| Group messages ignored          | Check logs for mention gating drops | Mention bot or set guild/channel `requireMention: false`. |
-| DM replies missing              | `openclaw pairing list discord`     | Approve DM pairing or adjust DM policy.                   |
+| Symptom                                      | Fastest check                                      | Fix                                                                                                                                         |
+| -------------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bot online but no guild replies              | `openclaw channels status --probe`                 | Allow guild/channel and verify message content intent.                                                                                      |
+| Group messages ignored                       | Check logs for mention gating drops                | Mention bot or set guild/channel `requireMention: false`.                                                                                   |
+| DM replies missing                           | `openclaw pairing list discord`                    | Approve DM pairing or adjust DM policy.                                                                                                     |
+| Message tool says `ok`, but media is missing | Fetch the posted message and inspect `attachments` | Upgrade to a build with the text-only-component media fallback and prefer explicit `channel` + `target` sends for isolated cron media jobs. |
 
 Full troubleshooting: [/channels/discord#troubleshooting](/channels/discord#troubleshooting)
 
