@@ -488,6 +488,78 @@ describe("exec tool backgrounding", () => {
   });
 });
 
+describe("exec /approve guard", () => {
+  it("rejects /approve commands to prevent infinite approval loop", async () => {
+    await expect(executeExecCommand(execTool, "/approve abc123 allow-always")).rejects.toThrow(
+      "/approve is a chat slash command, not a shell command",
+    );
+  });
+
+  it("rejects /approve with leading whitespace", async () => {
+    await expect(executeExecCommand(execTool, "  /approve xyz allow-once")).rejects.toThrow(
+      "/approve is a chat slash command, not a shell command",
+    );
+  });
+
+  it("does not reject commands that merely contain /approve in the middle", async () => {
+    // A legitimate command like `echo /approve` should not be blocked
+    const result = await executeExecCommand(execTool, shellEcho("/approve test"));
+    expect(readTextContent(result.content)).toBeDefined();
+  });
+
+  it("does not reject /approve inside heredoc data", async () => {
+    const result = await executeExecCommand(
+      execTool,
+      "cat <<'EOF'\n/approve abc123 allow-always\nEOF",
+    );
+    expect(readTextContent(result.content)).toBeDefined();
+  });
+
+  it("rejects /approve as the first line even in a multiline command", async () => {
+    await expect(
+      executeExecCommand(execTool, "/approve abc123 allow-always\necho done"),
+    ).rejects.toThrow("/approve is a chat slash command, not a shell command");
+  });
+
+  it("rejects /approve on a later executable line after a comment", async () => {
+    await expect(
+      executeExecCommand(execTool, "# note\n/approve abc123 allow-always"),
+    ).rejects.toThrow("/approve is a chat slash command, not a shell command");
+  });
+
+  it("rejects /approve on a later executable line after true", async () => {
+    await expect(
+      executeExecCommand(execTool, "true\n/approve abc123 allow-always"),
+    ).rejects.toThrow("/approve is a chat slash command, not a shell command");
+  });
+
+  it("rejects case-insensitive variants like /APPROVE", async () => {
+    await expect(
+      executeExecCommand(execTool, "/APPROVE abc123 allow-once"),
+    ).rejects.toThrow("/approve is a chat slash command, not a shell command");
+  });
+
+  it("rejects /approve@botname foreign-mention syntax", async () => {
+    await expect(
+      executeExecCommand(execTool, "/approve@mybot abc123 allow-always"),
+    ).rejects.toThrow("/approve is a chat slash command, not a shell command");
+  });
+
+  it("rejects /approve preceded by leading blank lines", async () => {
+    await expect(
+      executeExecCommand(execTool, "\n\n/approve abc123 allow-always"),
+    ).rejects.toThrow("/approve is a chat slash command, not a shell command");
+  });
+
+  it("does not reject /approve inside heredoc even with executable lines around it", async () => {
+    const result = await executeExecCommand(
+      execTool,
+      "echo start\ncat <<'DELIM'\n/approve abc123 allow-always\nDELIM\necho end",
+    );
+    expect(readTextContent(result.content)).toBeDefined();
+  });
+});
+
 describe("exec exit codes", () => {
   useCapturedEnv([...SHELL_ENV_KEYS], applyDefaultShellEnv);
 
