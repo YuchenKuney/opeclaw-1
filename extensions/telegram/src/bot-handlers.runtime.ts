@@ -67,7 +67,7 @@ import {
   resolveTelegramGroupAllowFromContext,
   withResolvedTelegramForumFlag,
 } from "./bot/helpers.js";
-import type { TelegramContext } from "./bot/types.js";
+import type { TelegramContext, TelegramGetChat } from "./bot/types.js";
 import {
   resolveTelegramConversationBaseSessionKey,
   resolveTelegramConversationRoute,
@@ -625,9 +625,7 @@ export const registerTelegramHandlers = ({
   type TelegramEventAuthorizationContext = TelegramGroupAllowContext & { dmPolicy: DmPolicy };
   const getChat =
     typeof (bot.api as { getChat?: unknown }).getChat === "function"
-      ? ((bot.api as { getChat: (chatId: string | number) => Promise<unknown> }).getChat.bind(
-          bot.api,
-        ) as (chatId: string | number) => Promise<unknown>)
+      ? ((bot.api as { getChat: TelegramGetChat }).getChat.bind(bot.api) as TelegramGetChat)
       : undefined;
 
   const TELEGRAM_EVENT_AUTH_RULES: Record<

@@ -55,10 +55,24 @@ export async function resolveTelegramExecApproval(
   try {
     gatewayClient.start();
     await ready;
-    await gatewayClient.request("exec.approval.resolve", {
-      id: params.approvalId,
-      decision: params.decision,
-    });
+    const requestApproval = async (method: "exec.approval.resolve" | "plugin.approval.resolve") => {
+      await gatewayClient.request(method, {
+        id: params.approvalId,
+        decision: params.decision,
+      });
+    };
+    if (params.approvalId.startsWith("plugin:")) {
+      await requestApproval("plugin.approval.resolve");
+    } else {
+      try {
+        await requestApproval("exec.approval.resolve");
+      } catch (err) {
+        if (!/unknown or expired approval id/i.test(String(err))) {
+          throw err;
+        }
+        await requestApproval("plugin.approval.resolve");
+      }
+    }
   } finally {
     await gatewayClient.stopAndWait().catch(() => {
       gatewayClient.stop();
