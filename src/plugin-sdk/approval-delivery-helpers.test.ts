@@ -13,31 +13,35 @@ describe("createApproverRestrictedNativeApprovalAdapter", () => {
       isNativeDeliveryEnabled: () => true,
       resolveNativeDeliveryMode: () => "dm",
     });
+    const authorizeActorAction = adapter.auth.authorizeActorAction;
 
     expect(
-      adapter.authorizeCommand({
+      authorizeActorAction({
         cfg: {} as never,
         accountId: "work",
         senderId: "exec-owner",
-        kind: "exec",
+        action: "approve",
+        approvalKind: "exec",
       }),
     ).toEqual({ authorized: true });
 
     expect(
-      adapter.authorizeCommand({
+      authorizeActorAction({
         cfg: {} as never,
         accountId: "work",
         senderId: "plugin-owner",
-        kind: "plugin",
+        action: "approve",
+        approvalKind: "plugin",
       }),
     ).toEqual({ authorized: true });
 
     expect(
-      adapter.authorizeCommand({
+      authorizeActorAction({
         cfg: {} as never,
         accountId: "work",
         senderId: "someone-else",
-        kind: "plugin",
+        action: "approve",
+        approvalKind: "plugin",
       }),
     ).toEqual({
       authorized: false,
@@ -56,14 +60,24 @@ describe("createApproverRestrictedNativeApprovalAdapter", () => {
       resolveNativeDeliveryMode: ({ accountId }) =>
         accountId === "channel-only" ? "channel" : "dm",
     });
+    const getActionAvailabilityState = adapter.auth.getActionAvailabilityState;
+    const hasConfiguredDmRoute = adapter.delivery.hasConfiguredDmRoute;
 
-    expect(adapter.getInitiatingSurfaceState({ cfg: {} as never, accountId: "dm-only" })).toEqual({
-      kind: "enabled",
-    });
     expect(
-      adapter.getInitiatingSurfaceState({ cfg: {} as never, accountId: "no-approvers" }),
+      getActionAvailabilityState({
+        cfg: {} as never,
+        accountId: "dm-only",
+        action: "approve",
+      }),
+    ).toEqual({ kind: "enabled" });
+    expect(
+      getActionAvailabilityState({
+        cfg: {} as never,
+        accountId: "no-approvers",
+        action: "approve",
+      }),
     ).toEqual({ kind: "disabled" });
-    expect(adapter.hasConfiguredDmRoute({ cfg: {} as never })).toBe(true);
+    expect(hasConfiguredDmRoute({ cfg: {} as never })).toBe(true);
   });
 
   it("suppresses forwarding fallback only for matching native-delivery surfaces", () => {
@@ -82,9 +96,10 @@ describe("createApproverRestrictedNativeApprovalAdapter", () => {
       resolveSuppressionAccountId: ({ request }) =>
         request.request.turnSourceAccountId?.trim() || undefined,
     });
+    const shouldSuppressForwardingFallback = adapter.delivery.shouldSuppressForwardingFallback;
 
     expect(
-      adapter.shouldSuppressForwardingFallback({
+      shouldSuppressForwardingFallback({
         cfg: {} as never,
         target: { channel: "telegram" },
         request: {
@@ -94,7 +109,7 @@ describe("createApproverRestrictedNativeApprovalAdapter", () => {
     ).toBe(true);
 
     expect(
-      adapter.shouldSuppressForwardingFallback({
+      shouldSuppressForwardingFallback({
         cfg: {} as never,
         target: { channel: "telegram" },
         request: {
@@ -104,7 +119,7 @@ describe("createApproverRestrictedNativeApprovalAdapter", () => {
     ).toBe(false);
 
     expect(
-      adapter.shouldSuppressForwardingFallback({
+      shouldSuppressForwardingFallback({
         cfg: {} as never,
         target: { channel: "slack" },
         request: {
