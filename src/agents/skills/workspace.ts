@@ -277,6 +277,61 @@ function resolveNestedSkillsRoot(
   return { baseDir: dir };
 }
 
+function loadSkillDirectory(params: {
+  skillDir: string;
+  skillName: string;
+  source: string;
+  rootDir: string;
+  rootRealPath: string;
+  maxSkillFileBytes: number;
+}): Skill[] {
+  const skillDirRealPath = resolveContainedSkillPath({
+    source: params.source,
+    rootDir: params.rootDir,
+    rootRealPath: params.rootRealPath,
+    candidatePath: params.skillDir,
+  });
+  if (!skillDirRealPath) {
+    return [];
+  }
+
+  const skillMd = path.join(params.skillDir, "SKILL.md");
+  if (!fs.existsSync(skillMd)) {
+    return [];
+  }
+  const skillMdRealPath = resolveContainedSkillPath({
+    source: params.source,
+    rootDir: params.rootDir,
+    rootRealPath: params.rootRealPath,
+    candidatePath: skillMd,
+  });
+  if (!skillMdRealPath) {
+    return [];
+  }
+  try {
+    const size = fs.statSync(skillMdRealPath).size;
+    if (size > params.maxSkillFileBytes) {
+      skillsLogger.warn("Skipping skill due to oversized SKILL.md.", {
+        skill: params.skillName,
+        filePath: skillMd,
+        size,
+        maxSkillFileBytes: params.maxSkillFileBytes,
+      });
+      return [];
+    }
+  } catch {
+    return [];
+  }
+
+  const loaded = loadSkillsFromDir({ dir: params.skillDir, source: params.source });
+  return filterLoadedSkillsInsideRoot({
+    skills: unwrapLoadedSkills(loaded),
+    source: params.source,
+    rootDir: params.rootDir,
+    rootRealPath: params.rootRealPath,
+  });
+}
+
 function unwrapLoadedSkills(loaded: unknown): Skill[] {
   if (Array.isArray(loaded)) {
     return loaded as Skill[];
@@ -378,55 +433,86 @@ function loadSkillEntries(
 
     const loadedSkills: Skill[] = [];
 
-    // Only consider immediate subfolders that look like skills (have SKILL.md) and are under size cap.
+    // Support the bounded set of layouts we intentionally document:
+    // - <skillsRoot>/<skill>/SKILL.md
+    // - <skillsRoot>/<group>/<skill>/SKILL.md
+    // - <skillsRoot>/<bundle>/skills/<skill>/SKILL.md
     for (const name of limitedChildren) {
       const skillDir = path.join(baseDir, name);
-      const skillDirRealPath = resolveContainedSkillPath({
+      const childDirRealPath = resolveContainedSkillPath({
         source: params.source,
         rootDir,
         rootRealPath: baseDirRealPath,
         candidatePath: skillDir,
       });
-      if (!skillDirRealPath) {
-        continue;
-      }
-      const skillMd = path.join(skillDir, "SKILL.md");
-      if (!fs.existsSync(skillMd)) {
-        continue;
-      }
-      const skillMdRealPath = resolveContainedSkillPath({
-        source: params.source,
-        rootDir,
-        rootRealPath: baseDirRealPath,
-        candidatePath: skillMd,
-      });
-      if (!skillMdRealPath) {
-        continue;
-      }
-      try {
-        const size = fs.statSync(skillMdRealPath).size;
-        if (size > limits.maxSkillFileBytes) {
-          skillsLogger.warn("Skipping skill due to oversized SKILL.md.", {
-            skill: name,
-            filePath: skillMd,
-            size,
-            maxSkillFileBytes: limits.maxSkillFileBytes,
-          });
-          continue;
-        }
-      } catch {
+      if (!childDirRealPath) {
         continue;
       }
 
-      const loaded = loadSkillsFromDir({ dir: skillDir, source: params.source });
-      loadedSkills.push(
-        ...filterLoadedSkillsInsideRoot({
-          skills: unwrapLoadedSkills(loaded),
-          source: params.source,
-          rootDir,
-          rootRealPath: baseDirRealPath,
-        }),
-      );
+      const directSkills = loadSkillDirectory({
+        skillDir,
+        skillName: name,
+        source: params.source,
+        rootDir,
+        rootRealPath: baseDirRealPath,
+        maxSkillFileBytes: limits.maxSkillFileBytes,
+      });
+      if (directSkills.length > 0) {
+        loadedSkills.push(...directSkills);
+      } else {
+        const nested = resolveNestedSkillsRoot(skillDir, {
+          maxEntriesToScan: limits.maxCandidatesPerRoot,
+        });
+        if (nested.baseDir !== skillDir) {
+          const nestedBaseDirRealPath = resolveContainedSkillPath({
+            source: params.source,
+            rootDir,
+            rootRealPath: baseDirRealPath,
+            candidatePath: nested.baseDir,
+          });
+          if (nestedBaseDirRealPath) {
+            const nestedChildren = listChildDirectories(nested.baseDir)
+              .slice()
+              .sort()
+              .slice(0, maxCandidates);
+            for (const nestedName of nestedChildren) {
+              loadedSkills.push(
+                ...loadSkillDirectory({
+                  skillDir: path.join(nested.baseDir, nestedName),
+                  skillName: nestedName,
+                  source: params.source,
+                  rootDir,
+                  rootRealPath: nestedBaseDirRealPath,
+                  maxSkillFileBytes: limits.maxSkillFileBytes,
+                }),
+              );
+              if (loadedSkills.length >= limits.maxSkillsLoadedPerSource) {
+                break;
+              }
+            }
+          }
+        } else {
+          const groupedChildren = listChildDirectories(skillDir)
+            .slice()
+            .sort()
+            .slice(0, maxCandidates);
+          for (const groupedName of groupedChildren) {
+            loadedSkills.push(
+              ...loadSkillDirectory({
+                skillDir: path.join(skillDir, groupedName),
+                skillName: groupedName,
+                source: params.source,
+                rootDir,
+                rootRealPath: childDirRealPath,
+                maxSkillFileBytes: limits.maxSkillFileBytes,
+              }),
+            );
+            if (loadedSkills.length >= limits.maxSkillsLoadedPerSource) {
+              break;
+            }
+          }
+        }
+      }
 
       if (loadedSkills.length >= limits.maxSkillsLoadedPerSource) {
         break;
