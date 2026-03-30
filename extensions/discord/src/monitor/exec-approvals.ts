@@ -10,20 +10,22 @@ import {
   type TopLevelComponents,
 } from "@buape/carbon";
 import { ButtonStyle, Routes } from "discord-api-types/v10";
-import {
-  getExecApprovalApproverDmNoticeText,
-  resolveExecApprovalCommandDisplay,
-  type ExecApprovalDecision,
-  type ExecApprovalRequest,
-  type ExecApprovalResolved,
-  type PluginApprovalRequest,
-  type PluginApprovalResolved,
-} from "openclaw/plugin-sdk/approval-runtime";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-runtime";
 import { loadSessionStore, resolveStorePath } from "openclaw/plugin-sdk/config-runtime";
 import type { DiscordExecApprovalConfig } from "openclaw/plugin-sdk/config-runtime";
-import type { EventFrame } from "openclaw/plugin-sdk/gateway-runtime";
-import * as gatewayRuntime from "openclaw/plugin-sdk/gateway-runtime";
+import {
+  createExecApprovalChannelRuntime,
+  type ExecApprovalChannelRuntime,
+} from "openclaw/plugin-sdk/infra-runtime";
+import { buildExecApprovalActionDescriptors } from "openclaw/plugin-sdk/infra-runtime";
+import { resolveExecApprovalCommandDisplay } from "openclaw/plugin-sdk/infra-runtime";
+import { getExecApprovalApproverDmNoticeText } from "openclaw/plugin-sdk/infra-runtime";
+import type {
+  ExecApprovalActionDescriptor,
+  ExecApprovalDecision,
+  ExecApprovalRequest,
+  ExecApprovalResolved,
+} from "openclaw/plugin-sdk/infra-runtime";
 import {
   normalizeAccountId,
   normalizeMessageChannel,
@@ -32,16 +34,11 @@ import {
 import type { RuntimeEnv } from "openclaw/plugin-sdk/runtime-env";
 import { compileSafeRegex, testRegexWithBoundedInput } from "openclaw/plugin-sdk/security-runtime";
 import { logDebug, logError } from "openclaw/plugin-sdk/text-runtime";
-import * as sendShared from "../send.shared.js";
+import { createDiscordClient, stripUndefinedFields } from "../send.shared.js";
 import { DiscordUiContainer } from "../ui.js";
 
 const EXEC_APPROVAL_KEY = "execapproval";
-export type {
-  ExecApprovalRequest,
-  ExecApprovalResolved,
-  PluginApprovalRequest,
-  PluginApprovalResolved,
-};
+export type { ExecApprovalRequest, ExecApprovalResolved };
 
 /** Extract Discord channel ID from a session key like "agent:main:discord:channel:123456789" */
 export function extractDiscordChannelId(sessionKey?: string | null): string | null {
@@ -62,14 +59,8 @@ function buildDiscordApprovalDmRedirectNotice(): { content: string } {
 type PendingApproval = {
   discordMessageId: string;
   discordChannelId: string;
-  timeoutId: NodeJS.Timeout;
+  timeoutId?: NodeJS.Timeout;
 };
-
-type ApprovalKind = "exec" | "plugin";
-
-type CachedApprovalRequest =
-  | { kind: "exec"; request: ExecApprovalRequest }
-  | { kind: "plugin"; request: PluginApprovalRequest };
 
 function encodeCustomIdValue(value: string): string {
   return encodeURIComponent(value);
@@ -113,16 +104,6 @@ export function parseExecApprovalData(
     approvalId: decodeCustomIdValue(rawId),
     action,
   };
-}
-
-function resolveApprovalKindFromId(approvalId: string): ApprovalKind {
-  return approvalId.startsWith("plugin:") ? "plugin" : "exec";
-}
-
-function isPluginApprovalRequest(
-  request: ExecApprovalRequest | PluginApprovalRequest,
-): request is PluginApprovalRequest {
-  return resolveApprovalKindFromId(request.id) === "plugin";
 }
 
 type ExecApprovalContainerParams = {
@@ -177,49 +158,36 @@ class ExecApprovalActionButton extends Button {
   label: string;
   style: ButtonStyle;
 
-  constructor(params: {
-    approvalId: string;
-    action: ExecApprovalDecision;
-    label: string;
-    style: ButtonStyle;
-  }) {
+  constructor(params: { approvalId: string; descriptor: ExecApprovalActionDescriptor }) {
     super();
-    this.customId = buildExecApprovalCustomId(params.approvalId, params.action);
-    this.label = params.label;
-    this.style = params.style;
+    this.customId = buildExecApprovalCustomId(params.approvalId, params.descriptor.decision);
+    this.label = params.descriptor.label;
+    this.style =
+      params.descriptor.style === "success"
+        ? ButtonStyle.Success
+        : params.descriptor.style === "primary"
+          ? ButtonStyle.Primary
+          : params.descriptor.style === "danger"
+            ? ButtonStyle.Danger
+            : ButtonStyle.Secondary;
   }
 }
 
 class ExecApprovalActionRow extends Row<Button> {
   constructor(approvalId: string) {
     super([
-      new ExecApprovalActionButton({
-        approvalId,
-        action: "allow-once",
-        label: "Allow once",
-        style: ButtonStyle.Success,
-      }),
-      new ExecApprovalActionButton({
-        approvalId,
-        action: "allow-always",
-        label: "Always allow",
-        style: ButtonStyle.Primary,
-      }),
-      new ExecApprovalActionButton({
-        approvalId,
-        action: "deny",
-        label: "Deny",
-        style: ButtonStyle.Danger,
-      }),
+      ...buildExecApprovalActionDescriptors({ approvalCommandId: approvalId }).map(
+        (descriptor) => new ExecApprovalActionButton({ approvalId, descriptor }),
+      ),
     ]);
   }
 }
 
-function resolveAccountIdFromSessionKey(params: {
+function resolveExecApprovalAccountId(params: {
   cfg: OpenClawConfig;
-  sessionKey?: string | null;
+  request: ExecApprovalRequest;
 }): string | null {
-  const sessionKey = params.sessionKey?.trim();
+  const sessionKey = params.request.request.sessionKey?.trim();
   if (!sessionKey) {
     return null;
   }
@@ -239,51 +207,6 @@ function resolveAccountIdFromSessionKey(params: {
   }
 }
 
-function resolveExecApprovalAccountId(params: {
-  cfg: OpenClawConfig;
-  request: ExecApprovalRequest;
-}): string | null {
-  return resolveAccountIdFromSessionKey({
-    cfg: params.cfg,
-    sessionKey: params.request.request.sessionKey,
-  });
-}
-
-function resolvePluginApprovalAccountId(params: {
-  cfg: OpenClawConfig;
-  request: PluginApprovalRequest;
-}): string | null {
-  const fromSession = resolveAccountIdFromSessionKey({
-    cfg: params.cfg,
-    sessionKey: params.request.request.sessionKey,
-  });
-  if (fromSession) {
-    return fromSession;
-  }
-  return params.request.request.turnSourceAccountId?.trim() || null;
-}
-
-function resolveApprovalAccountId(params: {
-  cfg: OpenClawConfig;
-  request: ExecApprovalRequest | PluginApprovalRequest;
-}): string | null {
-  return isPluginApprovalRequest(params.request)
-    ? resolvePluginApprovalAccountId({ cfg: params.cfg, request: params.request })
-    : resolveExecApprovalAccountId({ cfg: params.cfg, request: params.request });
-}
-
-function resolveApprovalAgentId(
-  request: ExecApprovalRequest | PluginApprovalRequest,
-): string | null {
-  return request.request.agentId?.trim() || null;
-}
-
-function resolveApprovalSessionKey(
-  request: ExecApprovalRequest | PluginApprovalRequest,
-): string | null {
-  return request.request.sessionKey?.trim() || null;
-}
-
 function buildExecApprovalMetadataLines(request: ExecApprovalRequest): string[] {
   const lines: string[] = [];
   if (request.request.cwd) {
@@ -294,24 +217,6 @@ function buildExecApprovalMetadataLines(request: ExecApprovalRequest): string[] 
   }
   if (Array.isArray(request.request.envKeys) && request.request.envKeys.length > 0) {
     lines.push(`- Env Overrides: ${request.request.envKeys.join(", ")}`);
-  }
-  if (request.request.agentId) {
-    lines.push(`- Agent: ${request.request.agentId}`);
-  }
-  return lines;
-}
-
-function buildPluginApprovalMetadataLines(request: PluginApprovalRequest): string[] {
-  const lines: string[] = [];
-  const severity = request.request.severity ?? "warning";
-  lines.push(
-    `- Severity: ${severity === "critical" ? "Critical" : severity === "info" ? "Info" : "Warning"}`,
-  );
-  if (request.request.toolName) {
-    lines.push(`- Tool: ${request.request.toolName}`);
-  }
-  if (request.request.pluginId) {
-    lines.push(`- Plugin: ${request.request.pluginId}`);
   }
   if (request.request.agentId) {
     lines.push(`- Agent: ${request.request.agentId}`);
@@ -380,31 +285,7 @@ function createExecApprovalRequestContainer(params: {
   });
 }
 
-function createPluginApprovalRequestContainer(params: {
-  request: PluginApprovalRequest;
-  cfg: OpenClawConfig;
-  accountId: string;
-  actionRow?: Row<Button>;
-}): ExecApprovalContainer {
-  const expiresAtSeconds = Math.max(0, Math.floor(params.request.expiresAtMs / 1000));
-  const severity = params.request.request.severity ?? "warning";
-  const accentColor =
-    severity === "critical" ? "#ED4245" : severity === "info" ? "#5865F2" : "#FAA61A";
-  return new ExecApprovalContainer({
-    cfg: params.cfg,
-    accountId: params.accountId,
-    title: "Plugin Approval Required",
-    description: "A plugin action needs your approval.",
-    commandPreview: formatCommandPreview(params.request.request.title, 700),
-    commandSecondaryPreview: formatOptionalCommandPreview(params.request.request.description, 1000),
-    metadataLines: buildPluginApprovalMetadataLines(params.request),
-    actionRow: params.actionRow,
-    footer: `Expires <t:${expiresAtSeconds}:R> · ID: ${params.request.id}`,
-    accentColor,
-  });
-}
-
-function createExecResolvedContainer(params: {
+function createResolvedContainer(params: {
   request: ExecApprovalRequest;
   decision: ExecApprovalDecision;
   resolvedBy?: string | null;
@@ -443,41 +324,7 @@ function createExecResolvedContainer(params: {
   });
 }
 
-function createPluginResolvedContainer(params: {
-  request: PluginApprovalRequest;
-  decision: ExecApprovalDecision;
-  resolvedBy?: string | null;
-  cfg: OpenClawConfig;
-  accountId: string;
-}): ExecApprovalContainer {
-  const decisionLabel =
-    params.decision === "allow-once"
-      ? "Allowed (once)"
-      : params.decision === "allow-always"
-        ? "Allowed (always)"
-        : "Denied";
-
-  const accentColor =
-    params.decision === "deny"
-      ? "#ED4245"
-      : params.decision === "allow-always"
-        ? "#5865F2"
-        : "#57F287";
-
-  return new ExecApprovalContainer({
-    cfg: params.cfg,
-    accountId: params.accountId,
-    title: `Plugin Approval: ${decisionLabel}`,
-    description: params.resolvedBy ? `Resolved by ${params.resolvedBy}` : "Resolved",
-    commandPreview: formatCommandPreview(params.request.request.title, 700),
-    commandSecondaryPreview: formatOptionalCommandPreview(params.request.request.description, 1000),
-    metadataLines: buildPluginApprovalMetadataLines(params.request),
-    footer: `ID: ${params.request.id}`,
-    accentColor,
-  });
-}
-
-function createExecExpiredContainer(params: {
+function createExpiredContainer(params: {
   request: ExecApprovalRequest;
   cfg: OpenClawConfig;
   accountId: string;
@@ -500,24 +347,6 @@ function createExecExpiredContainer(params: {
   });
 }
 
-function createPluginExpiredContainer(params: {
-  request: PluginApprovalRequest;
-  cfg: OpenClawConfig;
-  accountId: string;
-}): ExecApprovalContainer {
-  return new ExecApprovalContainer({
-    cfg: params.cfg,
-    accountId: params.accountId,
-    title: "Plugin Approval: Expired",
-    description: "This approval request has expired.",
-    commandPreview: formatCommandPreview(params.request.request.title, 700),
-    commandSecondaryPreview: formatOptionalCommandPreview(params.request.request.description, 1000),
-    metadataLines: buildPluginApprovalMetadataLines(params.request),
-    footer: `ID: ${params.request.id}`,
-    accentColor: "#99AAB5",
-  });
-}
-
 export type DiscordExecApprovalHandlerOpts = {
   token: string;
   accountId: string;
@@ -526,31 +355,33 @@ export type DiscordExecApprovalHandlerOpts = {
   cfg: OpenClawConfig;
   runtime?: RuntimeEnv;
   onResolve?: (id: string, decision: ExecApprovalDecision) => Promise<void>;
-  __testing?: {
-    createGatewayClient?: typeof gatewayRuntime.createOperatorApprovalsGatewayClient;
-    createDiscordClient?: (...args: Parameters<typeof sendShared.createDiscordClient>) => {
-      rest: {
-        post: (...args: unknown[]) => Promise<unknown>;
-        patch: (...args: unknown[]) => Promise<unknown>;
-        delete: (...args: unknown[]) => Promise<unknown>;
-      };
-      request: (fn: () => Promise<unknown>, label: string) => Promise<unknown>;
-    };
-  };
 };
 
 export class DiscordExecApprovalHandler {
-  private gatewayClient: gatewayRuntime.GatewayClient | null = null;
-  private pending = new Map<string, PendingApproval>();
-  private requestCache = new Map<string, CachedApprovalRequest>();
+  private readonly runtime: ExecApprovalChannelRuntime;
   private opts: DiscordExecApprovalHandlerOpts;
-  private started = false;
 
   constructor(opts: DiscordExecApprovalHandlerOpts) {
     this.opts = opts;
+    this.runtime = createExecApprovalChannelRuntime<PendingApproval>({
+      label: "discord/exec-approvals",
+      clientDisplayName: "Discord Exec Approvals",
+      cfg: this.opts.cfg,
+      gatewayUrl: this.opts.gatewayUrl,
+      isConfigured: () =>
+        Boolean(this.opts.config.enabled && (this.opts.config.approvers?.length ?? 0) > 0),
+      shouldHandle: (request) => this.shouldHandle(request),
+      deliverRequested: async (request) => await this.deliverRequested(request),
+      finalizeResolved: async ({ request, resolved, entries }) => {
+        await this.finalizeResolved(request, resolved, entries);
+      },
+      finalizeExpired: async ({ request, entries }) => {
+        await this.finalizeExpired(request, entries);
+      },
+    });
   }
 
-  shouldHandle(request: ExecApprovalRequest | PluginApprovalRequest): boolean {
+  shouldHandle(request: ExecApprovalRequest): boolean {
     const config = this.opts.config;
     if (!config.enabled) {
       return false;
@@ -559,7 +390,7 @@ export class DiscordExecApprovalHandler {
       return false;
     }
 
-    const requestAccountId = resolveApprovalAccountId({
+    const requestAccountId = resolveExecApprovalAccountId({
       cfg: this.opts.cfg,
       request,
     });
@@ -572,18 +403,17 @@ export class DiscordExecApprovalHandler {
 
     // Check agent filter
     if (config.agentFilter?.length) {
-      const agentId = resolveApprovalAgentId(request);
-      if (!agentId) {
+      if (!request.request.agentId) {
         return false;
       }
-      if (!config.agentFilter.includes(agentId)) {
+      if (!config.agentFilter.includes(request.request.agentId)) {
         return false;
       }
     }
 
     // Check session filter (substring match)
     if (config.sessionFilter?.length) {
-      const session = resolveApprovalSessionKey(request);
+      const session = request.request.sessionKey;
       if (!session) {
         return false;
       }
@@ -603,127 +433,38 @@ export class DiscordExecApprovalHandler {
   }
 
   async start(): Promise<void> {
-    if (this.started) {
-      return;
-    }
-    this.started = true;
-
-    const config = this.opts.config;
-    if (!config.enabled) {
-      logDebug("discord exec approvals: disabled");
-      return;
-    }
-
-    if (!config.approvers || config.approvers.length === 0) {
-      logDebug("discord exec approvals: no approvers configured");
-      return;
-    }
-
-    logDebug("discord exec approvals: starting handler");
-
-    this.gatewayClient = await (
-      this.opts.__testing?.createGatewayClient ??
-      gatewayRuntime.createOperatorApprovalsGatewayClient
-    )({
-      config: this.opts.cfg,
-      gatewayUrl: this.opts.gatewayUrl,
-      clientDisplayName: "Discord Exec Approvals",
-      onEvent: (evt) => this.handleGatewayEvent(evt),
-      onHelloOk: () => {
-        logDebug("discord exec approvals: connected to gateway");
-      },
-      onConnectError: (err) => {
-        logError(`discord exec approvals: connect error: ${err.message}`);
-      },
-      onClose: (code, reason) => {
-        logDebug(`discord exec approvals: gateway closed: ${code} ${reason}`);
-      },
-    });
-
-    this.gatewayClient.start();
+    await this.runtime.start();
   }
 
   async stop(): Promise<void> {
-    if (!this.started) {
-      return;
-    }
-    this.started = false;
-
-    // Clear all pending timeouts
-    for (const pending of this.pending.values()) {
-      clearTimeout(pending.timeoutId);
-    }
-    this.pending.clear();
-    this.requestCache.clear();
-
-    this.gatewayClient?.stop();
-    this.gatewayClient = null;
-
-    logDebug("discord exec approvals: stopped");
+    await this.runtime.stop();
   }
 
-  private handleGatewayEvent(evt: EventFrame): void {
-    if (evt.event === "exec.approval.requested") {
-      const request = evt.payload as ExecApprovalRequest;
-      void this.handleApprovalRequested(request);
-    } else if (evt.event === "plugin.approval.requested") {
-      const request = evt.payload as PluginApprovalRequest;
-      void this.handleApprovalRequested(request);
-    } else if (evt.event === "exec.approval.resolved") {
-      const resolved = evt.payload as ExecApprovalResolved;
-      void this.handleApprovalResolved(resolved);
-    } else if (evt.event === "plugin.approval.resolved") {
-      const resolved = evt.payload as PluginApprovalResolved;
-      void this.handleApprovalResolved(resolved);
-    }
-  }
-
-  private async handleApprovalRequested(
-    request: ExecApprovalRequest | PluginApprovalRequest,
-  ): Promise<void> {
-    if (!this.shouldHandle(request)) {
-      return;
-    }
-
-    const pluginRequest: PluginApprovalRequest | null = isPluginApprovalRequest(request)
-      ? request
-      : null;
-    logDebug(
-      `discord exec approvals: received ${pluginRequest ? "plugin" : "exec"} request ${request.id}`,
+  private async deliverRequested(request: ExecApprovalRequest): Promise<PendingApproval[]> {
+    const { rest, request: discordRequest } = createDiscordClient(
+      { token: this.opts.token, accountId: this.opts.accountId },
+      this.opts.cfg,
     );
-    let container: ExecApprovalContainer;
-    if (pluginRequest) {
-      this.requestCache.set(request.id, { kind: "plugin", request: pluginRequest });
-      container = createPluginApprovalRequestContainer({
-        request: pluginRequest,
-        cfg: this.opts.cfg,
-        accountId: this.opts.accountId,
-        actionRow: new ExecApprovalActionRow(request.id),
-      });
-    } else {
-      const execRequest = request as ExecApprovalRequest;
-      this.requestCache.set(request.id, { kind: "exec", request: execRequest });
-      container = createExecApprovalRequestContainer({
-        request: execRequest,
-        cfg: this.opts.cfg,
-        accountId: this.opts.accountId,
-        actionRow: new ExecApprovalActionRow(request.id),
-      });
-    }
 
-    const { rest, request: discordRequest } = (
-      this.opts.__testing?.createDiscordClient ?? sendShared.createDiscordClient
-    )({ token: this.opts.token, accountId: this.opts.accountId }, this.opts.cfg);
+    const actionRow = new ExecApprovalActionRow(request.id);
+    const container = createExecApprovalRequestContainer({
+      request,
+      cfg: this.opts.cfg,
+      accountId: this.opts.accountId,
+      actionRow,
+    });
     const payload = buildExecApprovalPayload(container);
-    const body = sendShared.stripUndefinedFields(serializePayload(payload));
+    const body = stripUndefinedFields(serializePayload(payload));
 
     const target = this.opts.config.target ?? "dm";
     const sendToDm = target === "dm" || target === "both";
     const sendToChannel = target === "channel" || target === "both";
     let fallbackToDm = false;
-    const sessionKey = resolveApprovalSessionKey(request);
+    const pendingEntries: PendingApproval[] = [];
     const originatingChannelId =
-      sessionKey && target === "dm" ? extractDiscordChannelId(sessionKey) : null;
+      request.request.sessionKey && target === "dm"
+        ? extractDiscordChannelId(request.request.sessionKey)
+        : null;
 
     if (target === "dm" && originatingChannelId) {
       try {
@@ -741,7 +482,7 @@ export class DiscordExecApprovalHandler {
 
     // Send to originating channel if configured
     if (sendToChannel) {
-      const channelId = extractDiscordChannelId(sessionKey);
+      const channelId = extractDiscordChannelId(request.request.sessionKey);
       if (channelId) {
         try {
           const message = (await discordRequest(
@@ -753,15 +494,9 @@ export class DiscordExecApprovalHandler {
           )) as { id: string; channel_id: string };
 
           if (message?.id) {
-            const timeoutMs = Math.max(0, request.expiresAtMs - Date.now());
-            const timeoutId = setTimeout(() => {
-              void this.handleApprovalTimeout(request.id, "channel");
-            }, timeoutMs);
-
-            this.pending.set(`${request.id}:channel`, {
+            pendingEntries.push({
               discordMessageId: message.id,
               discordChannelId: channelId,
-              timeoutId,
             });
 
             logDebug(`discord exec approvals: sent approval ${request.id} to channel ${channelId}`);
@@ -772,7 +507,7 @@ export class DiscordExecApprovalHandler {
       } else {
         if (!sendToDm) {
           logError(
-            `discord exec approvals: target is "channel" but could not extract channel id from session key "${sessionKey ?? "(none)"}" — falling back to DM delivery for approval ${request.id}`,
+            `discord exec approvals: target is "channel" but could not extract channel id from session key "${request.request.sessionKey ?? "(none)"}" — falling back to DM delivery for approval ${request.id}`,
           );
           fallbackToDm = true;
         } else {
@@ -816,22 +551,9 @@ export class DiscordExecApprovalHandler {
             continue;
           }
 
-          // Clear any existing pending DM entry to avoid timeout leaks
-          const existingDm = this.pending.get(`${request.id}:dm`);
-          if (existingDm) {
-            clearTimeout(existingDm.timeoutId);
-          }
-
-          // Set up timeout
-          const timeoutMs = Math.max(0, request.expiresAtMs - Date.now());
-          const timeoutId = setTimeout(() => {
-            void this.handleApprovalTimeout(request.id, "dm");
-          }, timeoutMs);
-
-          this.pending.set(`${request.id}:dm`, {
+          pendingEntries.push({
             discordMessageId: message.id,
             discordChannelId: dmChannel.id,
-            timeoutId,
           });
 
           logDebug(`discord exec approvals: sent approval ${request.id} to user ${userId}`);
@@ -840,98 +562,51 @@ export class DiscordExecApprovalHandler {
         }
       }
     }
+    return pendingEntries;
   }
 
-  private async handleApprovalResolved(
-    resolved: ExecApprovalResolved | PluginApprovalResolved,
+  async handleApprovalRequested(request: ExecApprovalRequest): Promise<void> {
+    await this.runtime.handleRequested(request);
+  }
+
+  async handleApprovalResolved(resolved: ExecApprovalResolved): Promise<void> {
+    await this.runtime.handleResolved(resolved);
+  }
+
+  async handleApprovalTimeout(approvalId: string, _source?: "channel" | "dm"): Promise<void> {
+    await this.runtime.handleExpired(approvalId);
+  }
+
+  private async finalizeResolved(
+    request: ExecApprovalRequest,
+    resolved: ExecApprovalResolved,
+    entries: PendingApproval[],
   ): Promise<void> {
-    // Clean up all pending entries for this approval (channel + dm)
-    const cached = this.requestCache.get(resolved.id);
-    this.requestCache.delete(resolved.id);
+    const container = createResolvedContainer({
+      request,
+      decision: resolved.decision,
+      resolvedBy: resolved.resolvedBy,
+      cfg: this.opts.cfg,
+      accountId: this.opts.accountId,
+    });
 
-    if (!cached) {
-      return;
-    }
-
-    logDebug(
-      `discord exec approvals: resolved ${cached.kind} ${resolved.id} with ${resolved.decision}`,
-    );
-
-    const container =
-      cached.kind === "plugin"
-        ? createPluginResolvedContainer({
-            request: cached.request,
-            decision: resolved.decision,
-            resolvedBy: resolved.resolvedBy,
-            cfg: this.opts.cfg,
-            accountId: this.opts.accountId,
-          })
-        : createExecResolvedContainer({
-            request: cached.request,
-            decision: resolved.decision,
-            resolvedBy: resolved.resolvedBy,
-            cfg: this.opts.cfg,
-            accountId: this.opts.accountId,
-          });
-
-    for (const suffix of [":channel", ":dm", ""]) {
-      const key = `${resolved.id}${suffix}`;
-      const pending = this.pending.get(key);
-      if (!pending) {
-        continue;
-      }
-
-      clearTimeout(pending.timeoutId);
-      this.pending.delete(key);
-
+    for (const pending of entries) {
       await this.finalizeMessage(pending.discordChannelId, pending.discordMessageId, container);
     }
   }
 
-  private async handleApprovalTimeout(
-    approvalId: string,
-    source?: "channel" | "dm",
+  private async finalizeExpired(
+    request: ExecApprovalRequest,
+    entries: PendingApproval[],
   ): Promise<void> {
-    const key = source ? `${approvalId}:${source}` : approvalId;
-    const pending = this.pending.get(key);
-    if (!pending) {
-      return;
+    const container = createExpiredContainer({
+      request,
+      cfg: this.opts.cfg,
+      accountId: this.opts.accountId,
+    });
+    for (const pending of entries) {
+      await this.finalizeMessage(pending.discordChannelId, pending.discordMessageId, container);
     }
-
-    this.pending.delete(key);
-
-    const cached = this.requestCache.get(approvalId);
-
-    // Only clean up requestCache if no other pending entries exist for this approval
-    const hasOtherPending =
-      this.pending.has(`${approvalId}:channel`) ||
-      this.pending.has(`${approvalId}:dm`) ||
-      this.pending.has(approvalId);
-    if (!hasOtherPending) {
-      this.requestCache.delete(approvalId);
-    }
-
-    if (!cached) {
-      return;
-    }
-
-    logDebug(
-      `discord exec approvals: timeout for ${cached.kind} ${approvalId} (${source ?? "default"})`,
-    );
-
-    const container =
-      cached.kind === "plugin"
-        ? createPluginExpiredContainer({
-            request: cached.request,
-            cfg: this.opts.cfg,
-            accountId: this.opts.accountId,
-          })
-        : createExecExpiredContainer({
-            request: cached.request,
-            cfg: this.opts.cfg,
-            accountId: this.opts.accountId,
-          });
-    await this.finalizeMessage(pending.discordChannelId, pending.discordMessageId, container);
   }
 
   private async finalizeMessage(
@@ -945,9 +620,10 @@ export class DiscordExecApprovalHandler {
     }
 
     try {
-      const { rest, request: discordRequest } = (
-        this.opts.__testing?.createDiscordClient ?? sendShared.createDiscordClient
-      )({ token: this.opts.token, accountId: this.opts.accountId }, this.opts.cfg);
+      const { rest, request: discordRequest } = createDiscordClient(
+        { token: this.opts.token, accountId: this.opts.accountId },
+        this.opts.cfg,
+      );
 
       await discordRequest(
         () => rest.delete(Routes.channelMessage(channelId, messageId)) as Promise<void>,
@@ -965,15 +641,16 @@ export class DiscordExecApprovalHandler {
     container: DiscordUiContainer,
   ): Promise<void> {
     try {
-      const { rest, request: discordRequest } = (
-        this.opts.__testing?.createDiscordClient ?? sendShared.createDiscordClient
-      )({ token: this.opts.token, accountId: this.opts.accountId }, this.opts.cfg);
+      const { rest, request: discordRequest } = createDiscordClient(
+        { token: this.opts.token, accountId: this.opts.accountId },
+        this.opts.cfg,
+      );
       const payload = buildExecApprovalPayload(container);
 
       await discordRequest(
         () =>
           rest.patch(Routes.channelMessage(channelId, messageId), {
-            body: sendShared.stripUndefinedFields(serializePayload(payload)),
+            body: stripUndefinedFields(serializePayload(payload)),
           }),
         "update-approval",
       );
@@ -983,19 +660,10 @@ export class DiscordExecApprovalHandler {
   }
 
   async resolveApproval(approvalId: string, decision: ExecApprovalDecision): Promise<boolean> {
-    if (!this.gatewayClient) {
-      logError("discord exec approvals: gateway client not connected");
-      return false;
-    }
-
-    const method =
-      resolveApprovalKindFromId(approvalId) === "plugin"
-        ? "plugin.approval.resolve"
-        : "exec.approval.resolve";
-    logDebug(`discord exec approvals: resolving ${approvalId} with ${decision} via ${method}`);
+    logDebug(`discord exec approvals: resolving ${approvalId} with ${decision}`);
 
     try {
-      await this.gatewayClient.request(method, {
+      await this.runtime.request("exec.approval.resolve", {
         id: approvalId,
         decision,
       });
@@ -1048,7 +716,7 @@ export class ExecApprovalButton extends Button {
     if (!approvers.some((id) => String(id) === userId)) {
       try {
         await interaction.reply({
-          content: "⛔ You are not authorized to approve requests.",
+          content: "⛔ You are not authorized to approve exec requests.",
           ephemeral: true,
         });
       } catch {
