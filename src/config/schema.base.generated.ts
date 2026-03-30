@@ -4714,6 +4714,11 @@ export const GENERATED_BASE_CONFIG_SCHEMA = {
                           exclusiveMinimum: 0,
                           maximum: 9007199254740991,
                         },
+                        approvalRunningNoticeMs: {
+                          type: "integer",
+                          minimum: 0,
+                          maximum: 9007199254740991,
+                        },
                         cleanupMs: {
                           type: "integer",
                           exclusiveMinimum: 0,
@@ -4742,11 +4747,6 @@ export const GENERATED_BASE_CONFIG_SCHEMA = {
                             },
                           },
                           additionalProperties: false,
-                        },
-                        approvalRunningNoticeMs: {
-                          type: "integer",
-                          minimum: 0,
-                          maximum: 9007199254740991,
                         },
                       },
                       additionalProperties: false,
@@ -7294,6 +7294,11 @@ export const GENERATED_BASE_CONFIG_SCHEMA = {
               timeoutSec: {
                 type: "integer",
                 exclusiveMinimum: 0,
+                maximum: 9007199254740991,
+              },
+              approvalRunningNoticeMs: {
+                type: "integer",
+                minimum: 0,
                 maximum: 9007199254740991,
               },
               cleanupMs: {
