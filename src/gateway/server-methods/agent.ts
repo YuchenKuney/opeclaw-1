@@ -250,11 +250,43 @@ function dispatchAgentRunFromGateway(params: {
 }): void {
   const controller = params.controller ?? new AbortController();
   const trackedSessionKey = resolveTrackedAgentSessionKey(params.runId, params.sessionKey);
+  const respondDispatchClaimFailure = (error: ReturnType<typeof errorShape>) => {
+    setGatewayDedupeEntry({
+      dedupe: params.context.dedupe,
+      key: `agent:${params.idempotencyKey}`,
+      entry: {
+        ts: Date.now(),
+        ok: false,
+        error,
+      },
+    });
+    params.respond(false, undefined, error, { runId: params.runId });
+  };
   const clearAbortControllerIfOwned = () => {
     if (params.context.chatAbortControllers.get(params.runId)?.controller === controller) {
       params.context.chatAbortControllers.delete(params.runId);
     }
   };
+  const currentEntry = params.context.chatAbortControllers.get(params.runId);
+  if (currentEntry && currentEntry.controller !== controller) {
+    respondDispatchClaimFailure(
+      errorShape(
+        ErrorCodes.INVALID_REQUEST,
+        `idempotencyKey "${params.idempotencyKey}" already belongs to an active run; use a unique key.`,
+      ),
+    );
+    return;
+  }
+  if (controller.signal.aborted) {
+    clearAbortControllerIfOwned();
+    respondDispatchClaimFailure(
+      errorShape(
+        ErrorCodes.UNAVAILABLE,
+        `run "${params.runId}" was aborted before dispatch started`,
+      ),
+    );
+    return;
+  }
   setOwnedAbortControllerEntry({
     controller,
     runId: params.runId,

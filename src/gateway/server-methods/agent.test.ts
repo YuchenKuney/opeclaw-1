@@ -986,6 +986,74 @@ describe("gateway agent handler", () => {
     expect(context.chatAbortControllers.get("run-replacement-error")).toBe(replacement);
   });
 
+  it("does not overwrite a newer run entry when the provisional controller was aborted before dispatch", async () => {
+    primeMainAgentRun();
+    const runId = "run-pre-dispatch-abort-replaced";
+    const context = makeContext();
+    const respond = vi.fn();
+    const releaseUpdate = createDeferred<void>();
+    mocks.agentCommand.mockClear();
+    mocks.updateSessionStore.mockImplementation(async (_path, updater) => {
+      const store: Record<string, unknown> = {};
+      const nextEntry = await updater(store);
+      await releaseUpdate.promise;
+      return nextEntry;
+    });
+
+    const invokePromise = invokeAgent(
+      {
+        message: "test pre-dispatch abort replacement",
+        sessionKey: "agent:main:main",
+        idempotencyKey: runId,
+      },
+      {
+        reqId: runId,
+        respond,
+        context,
+      },
+    );
+
+    await waitForAssertion(() => {
+      const provisional = context.chatAbortControllers.get(runId);
+      expect(provisional?.controller).toBeInstanceOf(AbortController);
+      provisional?.controller.abort();
+      context.chatAbortControllers.delete(runId);
+    });
+
+    const replacement = createActiveRun(runId, {
+      kind: "chat",
+      sessionId: "replacement-session",
+      sessionKey: "agent:other:main",
+    });
+    context.chatAbortControllers.set(runId, replacement);
+    releaseUpdate.resolve();
+
+    await invokePromise;
+
+    expect(mocks.agentCommand).not.toHaveBeenCalled();
+    expect(context.chatAbortControllers.get(runId)).toBe(replacement);
+    expect(respond).toHaveBeenNthCalledWith(
+      1,
+      true,
+      expect.objectContaining({
+        runId,
+        status: "accepted",
+      }),
+      undefined,
+      { runId },
+    );
+    expect(respond).toHaveBeenNthCalledWith(
+      2,
+      false,
+      undefined,
+      expect.objectContaining({
+        code: "INVALID_REQUEST",
+        message: `idempotencyKey "${runId}" already belongs to an active run; use a unique key.`,
+      }),
+      { runId },
+    );
+  });
+
   it("rejects subagent runId collisions before remapping follow-up state", async () => {
     const childSessionKey = "agent:main:subagent:late-collision";
     const runId = "run-late-collision";
