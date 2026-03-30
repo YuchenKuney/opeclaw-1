@@ -148,24 +148,6 @@ describe("loadWorkspaceSkillEntries", () => {
     expect(entries.map((entry) => entry.skill.name)).toContain("koze-retrieval");
   });
 
-  it("loads bundle-style managed skills under <bundle>/skills/<skill>/SKILL.md", async () => {
-    const workspaceDir = await createTempWorkspaceDir();
-    const managedDir = path.join(workspaceDir, ".managed");
-    const bundledDir = path.join(workspaceDir, ".bundled");
-    await writeSkill({
-      dir: path.join(managedDir, "obsidian-bundle", "skills", "defuddle"),
-      name: "defuddle",
-      description: "Bundle-style managed skill",
-    });
-
-    const entries = loadWorkspaceSkillEntries(workspaceDir, {
-      managedSkillsDir: managedDir,
-      bundledSkillsDir: bundledDir,
-    });
-
-    expect(entries.map((entry) => entry.skill.name)).toContain("defuddle");
-  });
-
   it.runIf(process.platform !== "win32")(
     "skips workspace skill directories that resolve outside the workspace root",
     async () => {

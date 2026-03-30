@@ -436,7 +436,6 @@ function loadSkillEntries(
     // Support the bounded set of layouts we intentionally document:
     // - <skillsRoot>/<skill>/SKILL.md
     // - <skillsRoot>/<group>/<skill>/SKILL.md
-    // - <skillsRoot>/<bundle>/skills/<skill>/SKILL.md
     for (const name of limitedChildren) {
       const skillDir = path.join(baseDir, name);
       const childDirRealPath = resolveContainedSkillPath({
@@ -460,56 +459,23 @@ function loadSkillEntries(
       if (directSkills.length > 0) {
         loadedSkills.push(...directSkills);
       } else {
-        const nested = resolveNestedSkillsRoot(skillDir, {
-          maxEntriesToScan: limits.maxCandidatesPerRoot,
-        });
-        if (nested.baseDir !== skillDir) {
-          const nestedBaseDirRealPath = resolveContainedSkillPath({
-            source: params.source,
-            rootDir,
-            rootRealPath: baseDirRealPath,
-            candidatePath: nested.baseDir,
-          });
-          if (nestedBaseDirRealPath) {
-            const nestedChildren = listChildDirectories(nested.baseDir)
-              .slice()
-              .sort()
-              .slice(0, maxCandidates);
-            for (const nestedName of nestedChildren) {
-              loadedSkills.push(
-                ...loadSkillDirectory({
-                  skillDir: path.join(nested.baseDir, nestedName),
-                  skillName: nestedName,
-                  source: params.source,
-                  rootDir,
-                  rootRealPath: nestedBaseDirRealPath,
-                  maxSkillFileBytes: limits.maxSkillFileBytes,
-                }),
-              );
-              if (loadedSkills.length >= limits.maxSkillsLoadedPerSource) {
-                break;
-              }
-            }
-          }
-        } else {
-          const groupedChildren = listChildDirectories(skillDir)
-            .slice()
-            .sort()
-            .slice(0, maxCandidates);
-          for (const groupedName of groupedChildren) {
-            loadedSkills.push(
-              ...loadSkillDirectory({
-                skillDir: path.join(skillDir, groupedName),
-                skillName: groupedName,
-                source: params.source,
-                rootDir,
-                rootRealPath: childDirRealPath,
-                maxSkillFileBytes: limits.maxSkillFileBytes,
-              }),
-            );
-            if (loadedSkills.length >= limits.maxSkillsLoadedPerSource) {
-              break;
-            }
+        const groupedChildren = listChildDirectories(skillDir)
+          .slice()
+          .sort()
+          .slice(0, maxCandidates);
+        for (const groupedName of groupedChildren) {
+          loadedSkills.push(
+            ...loadSkillDirectory({
+              skillDir: path.join(skillDir, groupedName),
+              skillName: groupedName,
+              source: params.source,
+              rootDir,
+              rootRealPath: childDirRealPath,
+              maxSkillFileBytes: limits.maxSkillFileBytes,
+            }),
+          );
+          if (loadedSkills.length >= limits.maxSkillsLoadedPerSource) {
+            break;
           }
         }
       }
