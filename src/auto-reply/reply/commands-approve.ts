@@ -1,5 +1,5 @@
 import {
-  isTelegramExecApprovalApprover,
+  isTelegramExecApprovalAuthorizedSender,
   isTelegramExecApprovalClientEnabled,
 } from "../../../extensions/telegram/api.js";
 import { callGateway } from "../../gateway/call.js";
@@ -74,14 +74,11 @@ function buildResolvedByLabel(params: Parameters<CommandHandler>[0]): string {
   return `${channel}:${sender}`;
 }
 
-function isAuthorizedTelegramApprovalSender(params: Parameters<CommandHandler>[0]): boolean {
+function isAuthorizedTelegramExecSender(params: Parameters<CommandHandler>[0]): boolean {
   if (params.command.channel !== "telegram") {
     return false;
   }
-  if (!isTelegramExecApprovalClientEnabled({ cfg: params.cfg, accountId: params.ctx.AccountId })) {
-    return false;
-  }
-  return isTelegramExecApprovalApprover({
+  return isTelegramExecApprovalAuthorizedSender({
     cfg: params.cfg,
     accountId: params.ctx.AccountId,
     senderId: params.command.senderId,
@@ -130,36 +127,12 @@ export const handleApproveCommand: CommandHandler = async (params, allowTextComm
   if (!parsed) {
     return null;
   }
-  const authorizedTelegramApprover = isAuthorizedTelegramApprovalSender(params);
-  if (!params.command.isAuthorizedSender && !authorizedTelegramApprover) {
-    logVerbose(
-      `Ignoring /approve from unauthorized sender: ${params.command.senderId || "<unknown>"}`,
-    );
-    return { shouldContinue: false };
-  }
-
   if (!parsed.ok) {
     return { shouldContinue: false, reply: { text: parsed.error } };
   }
 
-  if (params.command.channel === "telegram") {
-    if (
-      !isTelegramExecApprovalClientEnabled({ cfg: params.cfg, accountId: params.ctx.AccountId })
-    ) {
-      return {
-        shouldContinue: false,
-        reply: { text: "❌ Telegram exec approvals are not enabled for this bot account." },
-      };
-    }
-    if (!authorizedTelegramApprover) {
-      return {
-        shouldContinue: false,
-        reply: { text: "❌ You are not authorized to approve exec requests on Telegram." },
-      };
-    }
-  }
-
   const isPluginId = parsed.id.startsWith("plugin:");
+  const telegramExecAuthorizedSender = isAuthorizedTelegramExecSender(params);
   const execApprovalAuthorization = resolveApprovalCommandAuthorization({
     cfg: params.cfg,
     channel: params.command.channel,
@@ -174,6 +147,28 @@ export const handleApproveCommand: CommandHandler = async (params, allowTextComm
     senderId: params.command.senderId,
     kind: "plugin",
   });
+  if (
+    !params.command.isAuthorizedSender &&
+    !execApprovalAuthorization.authorized &&
+    !pluginApprovalAuthorization.authorized
+  ) {
+    logVerbose(
+      `Ignoring /approve from unauthorized sender: ${params.command.senderId || "<unknown>"}`,
+    );
+    return { shouldContinue: false };
+  }
+
+  if (
+    params.command.channel === "telegram" &&
+    !isPluginId &&
+    !telegramExecAuthorizedSender &&
+    !isTelegramExecApprovalClientEnabled({ cfg: params.cfg, accountId: params.ctx.AccountId })
+  ) {
+    return {
+      shouldContinue: false,
+      reply: { text: "❌ Telegram exec approvals are not enabled for this bot account." },
+    };
+  }
 
   if (isPluginId && !pluginApprovalAuthorization.authorized) {
     return {
@@ -251,9 +246,7 @@ export const handleApproveCommand: CommandHandler = async (params, allowTextComm
         return {
           shouldContinue: false,
           reply: {
-            text:
-              execApprovalAuthorization.reason ??
-              "❌ You are not authorized to approve this request.",
+            text: pluginApprovalAuthorization.reason ?? "❌ You are not authorized to approve this request.",
           },
         };
       }
