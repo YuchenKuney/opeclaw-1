@@ -329,6 +329,8 @@ function describeMSTeamsMessageTool({
           "react",
           "reactions",
           "search",
+          "channel-list",
+          "channel-info",
         ] satisfies ChannelMessageActionName[])
       : [],
     capabilities: enabled ? ["cards"] : [],
@@ -839,6 +841,55 @@ export const msteamsPlugin: ChannelPlugin<ResolvedMSTeamsAccount, ProbeMSTeamsRe
                 });
                 return jsonMSTeamsOkActionResult("search", result);
               },
+            });
+          }
+
+          if (ctx.action === "channel-list") {
+            const teamId = typeof ctx.params.teamId === "string" ? ctx.params.teamId.trim() : "";
+            if (!teamId) {
+              return {
+                isError: true,
+                content: [{ type: "text" as const, text: "channel-list requires a teamId." }],
+                details: { error: "channel-list requires a teamId." },
+              };
+            }
+            const { listChannelsMSTeams } = await loadMSTeamsChannelRuntime();
+            const result = await listChannelsMSTeams({ cfg: ctx.cfg, teamId });
+            return jsonActionResult({
+              ok: true,
+              channel: "msteams",
+              action: "channel-list",
+              ...result,
+            });
+          }
+
+          if (ctx.action === "channel-info") {
+            const teamId = typeof ctx.params.teamId === "string" ? ctx.params.teamId.trim() : "";
+            const channelId =
+              typeof ctx.params.channelId === "string" ? ctx.params.channelId.trim() : "";
+            if (!teamId || !channelId) {
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text" as const,
+                    text: "channel-info requires teamId and channelId.",
+                  },
+                ],
+                details: { error: "channel-info requires teamId and channelId." },
+              };
+            }
+            const { getChannelInfoMSTeams } = await loadMSTeamsChannelRuntime();
+            const result = await getChannelInfoMSTeams({
+              cfg: ctx.cfg,
+              teamId,
+              channelId,
+            });
+            return jsonActionResult({
+              ok: true,
+              channel: "msteams",
+              action: "channel-info",
+              channelInfo: result.channel,
             });
           }
 
