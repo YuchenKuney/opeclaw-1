@@ -42,15 +42,15 @@ describe("getOrLoadBootstrapFiles", () => {
       sessionKey: "session-1",
     });
 
-    expect(result).toBe(files);
+    expect(result).toEqual(files);
     expect(mockLoad()).toHaveBeenCalledTimes(1);
   });
 
   it("returns cached result on second call", async () => {
-    await getOrLoadBootstrapFiles({ workspaceDir: "/ws", sessionKey: "session-1" });
+    const firstResult = await getOrLoadBootstrapFiles({ workspaceDir: "/ws", sessionKey: "session-1" });
     const result = await getOrLoadBootstrapFiles({ workspaceDir: "/ws", sessionKey: "session-1" });
 
-    expect(result).toBe(files);
+    expect(result).toBe(firstResult);
     expect(mockLoad()).toHaveBeenCalledTimes(1);
   });
 
@@ -61,9 +61,38 @@ describe("getOrLoadBootstrapFiles", () => {
     const r1 = await getOrLoadBootstrapFiles({ workspaceDir: "/ws", sessionKey: "session-1" });
     const r2 = await getOrLoadBootstrapFiles({ workspaceDir: "/ws", sessionKey: "session-2" });
 
-    expect(r1).toBe(files);
-    expect(r2).toBe(files2);
+    expect(r1).toEqual(files);
+    expect(r2).toEqual(files2);
     expect(mockLoad()).toHaveBeenCalledTimes(2);
+  });
+
+  it("deduplicates by path, keeping first occurrence", async () => {
+    const filesWithDup = [
+      makeFile("AGENTS.md", "# Agent v1"),
+      makeFile("SOUL.md", "# Soul"),
+      makeFile("AGENTS.md", "# Agent v2"), // duplicate path
+    ];
+    mockLoad().mockResolvedValueOnce(filesWithDup);
+
+    const result = await getOrLoadBootstrapFiles({
+      workspaceDir: "/ws",
+      sessionKey: "session-dedup",
+    });
+
+    expect(result).toHaveLength(2);
+    expect(result[0].content).toBe("# Agent v1"); // first occurrence kept
+    expect(result[1].content).toBe("# Soul");
+  });
+
+  it("handles empty files array", async () => {
+    mockLoad().mockResolvedValueOnce([]);
+
+    const result = await getOrLoadBootstrapFiles({
+      workspaceDir: "/ws",
+      sessionKey: "session-empty",
+    });
+
+    expect(result).toHaveLength(0);
   });
 });
 
