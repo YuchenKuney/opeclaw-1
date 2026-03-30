@@ -1,6 +1,5 @@
 import os from "node:os";
 import {
-  createSyntheticSourceInfo,
   formatSkillsForPrompt,
   type Skill,
 } from "@mariozechner/pi-coding-agent";
@@ -20,14 +19,9 @@ function makeSkill(name: string, desc = "A skill", filePath = `/skills/${name}/S
     filePath,
     baseDir: `/skills/${name}`,
     source: "workspace",
-    sourceInfo: createSyntheticSourceInfo(filePath, {
-      source: "workspace",
-      baseDir: `/skills/${name}`,
-    }),
     disableModelInvocation: false,
-  };
+    } as unknown as Skill;
 }
-
 function makeEntry(skill: Skill): SkillEntry {
   return { skill, frontmatter: {} };
 }
