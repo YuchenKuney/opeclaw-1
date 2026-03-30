@@ -12,6 +12,10 @@ import {
   unpinMessageMSTeams as unpinMessageMSTeamsImpl,
   unreactMessageMSTeams as unreactMessageMSTeamsImpl,
 } from "./graph-messages.js";
+import {
+  listChannelsMSTeams as listChannelsMSTeamsImpl,
+  getChannelInfoMSTeams as getChannelInfoMSTeamsImpl,
+} from "./graph-teams.js";
 import { msteamsOutbound as msteamsOutboundImpl } from "./outbound.js";
 import { probeMSTeams as probeMSTeamsImpl } from "./probe.js";
 import {
@@ -23,7 +27,9 @@ import {
 export const msTeamsChannelRuntime = {
   deleteMessageMSTeams: deleteMessageMSTeamsImpl,
   editMessageMSTeams: editMessageMSTeamsImpl,
+  getChannelInfoMSTeams: getChannelInfoMSTeamsImpl,
   getMessageMSTeams: getMessageMSTeamsImpl,
+  listChannelsMSTeams: listChannelsMSTeamsImpl,
   listPinsMSTeams: listPinsMSTeamsImpl,
   listReactionsMSTeams: listReactionsMSTeamsImpl,
   pinMessageMSTeams: pinMessageMSTeamsImpl,
