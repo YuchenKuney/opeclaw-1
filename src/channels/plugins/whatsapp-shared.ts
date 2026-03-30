@@ -1,7 +1,7 @@
 import { resolveOutboundSendDep } from "../../infra/outbound/send-deps.js";
 import { createAttachedChannelResultAdapter } from "../../plugin-sdk/channel-send-result.js";
 import type { PluginRuntimeChannel } from "../../plugins/runtime/types-channel.js";
-import { escapeRegExp } from "../../utils.js";
+import { escapeRegExp, toWhatsappJid } from "../../utils.js";
 import type { ChannelOutboundAdapter } from "./types.js";
 
 export const WHATSAPP_GROUP_INTRO_HINT =
@@ -23,6 +23,18 @@ export function resolveWhatsAppMentionStripRegexes(ctx: { To?: string | null }):
 type WhatsAppChunker = NonNullable<ChannelOutboundAdapter["chunker"]>;
 type WhatsAppSendMessage = PluginRuntimeChannel["whatsapp"]["sendMessageWhatsApp"];
 type WhatsAppSendPoll = PluginRuntimeChannel["whatsapp"]["sendPollWhatsApp"];
+
+function resolveQuotedMessageKey(replyToId: string | null | undefined, to: string) {
+  const quotedId = replyToId?.trim();
+  if (!quotedId) {
+    return undefined;
+  }
+  return {
+    id: quotedId,
+    remoteJid: toWhatsappJid(to),
+    fromMe: false,
+  };
+}
 
 type CreateWhatsAppOutboundBaseParams = {
   chunker: WhatsAppChunker;
@@ -63,7 +75,7 @@ export function createWhatsAppOutboundBase({
     resolveTarget,
     ...createAttachedChannelResultAdapter({
       channel: "whatsapp",
-      sendText: async ({ cfg, to, text, accountId, deps, gifPlayback }) => {
+      sendText: async ({ cfg, to, text, accountId, deps, gifPlayback, replyToId }) => {
         const normalizedText = normalizeText(text);
         if (skipEmptyText && !normalizedText) {
           return { messageId: "" };
@@ -75,6 +87,7 @@ export function createWhatsAppOutboundBase({
           cfg,
           accountId: accountId ?? undefined,
           gifPlayback,
+          quotedMessageKey: resolveQuotedMessageKey(replyToId, to),
         });
       },
       sendMedia: async ({
@@ -86,6 +99,7 @@ export function createWhatsAppOutboundBase({
         accountId,
         deps,
         gifPlayback,
+        replyToId,
       }) => {
         const send =
           resolveOutboundSendDep<WhatsAppSendMessage>(deps, "whatsapp") ?? sendMessageWhatsApp;
@@ -96,6 +110,7 @@ export function createWhatsAppOutboundBase({
           mediaLocalRoots,
           accountId: accountId ?? undefined,
           gifPlayback,
+          quotedMessageKey: resolveQuotedMessageKey(replyToId, to),
         });
       },
       sendPoll: async ({ cfg, to, poll, accountId }) =>
