@@ -448,6 +448,7 @@ function loadSkillEntries(
         continue;
       }
 
+      const hasDirectSkillFile = fs.existsSync(path.join(skillDir, "SKILL.md"));
       const directSkills = loadSkillDirectory({
         skillDir,
         skillName: name,
@@ -458,11 +459,25 @@ function loadSkillEntries(
       });
       if (directSkills.length > 0) {
         loadedSkills.push(...directSkills);
-      } else {
-        const groupedChildren = listChildDirectories(skillDir)
+      } else if (!hasDirectSkillFile) {
+        const rawGroupedChildren = listChildDirectories(skillDir);
+        if (rawGroupedChildren.length > limits.maxCandidatesPerRoot) {
+          skillsLogger.warn(
+            "Grouped skills directory looks suspiciously large, truncating discovery.",
+            {
+              dir: skillDir,
+              childDirCount: rawGroupedChildren.length,
+              maxCandidatesPerRoot: limits.maxCandidatesPerRoot,
+              maxSkillsLoadedPerSource: limits.maxSkillsLoadedPerSource,
+            },
+          );
+        }
+
+        const remainingBudget = Math.max(0, limits.maxSkillsLoadedPerSource - loadedSkills.length);
+        const groupedChildren = rawGroupedChildren
           .slice()
           .sort()
-          .slice(0, maxCandidates);
+          .slice(0, Math.min(maxCandidates, remainingBudget));
         for (const groupedName of groupedChildren) {
           loadedSkills.push(
             ...loadSkillDirectory({
@@ -470,7 +485,7 @@ function loadSkillEntries(
               skillName: groupedName,
               source: params.source,
               rootDir,
-              rootRealPath: childDirRealPath,
+              rootRealPath: baseDirRealPath,
               maxSkillFileBytes: limits.maxSkillFileBytes,
             }),
           );
