@@ -421,8 +421,8 @@ describe("resolveSystemdUserUnitPath", () => {
       },
       expected: "/home/test/.config/systemd/user/custom-unit.service",
     },
-  ])("$name", ({ env, expected }) => {
-    expect(resolveSystemdUserUnitPath(env)).toBe(expected);
+  ])("$name", async ({ env, expected }) => {
+    expect(await resolveSystemdUserUnitPath(env)).toBe(expected);
   });
 });
 
