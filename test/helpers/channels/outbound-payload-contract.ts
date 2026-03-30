@@ -12,10 +12,7 @@ import {
   sendPayloadWithChunkedTextAndMedia as sendZaloPayloadWithChunkedTextAndMedia,
 } from "../../../src/plugin-sdk/zalo.js";
 import { sendPayloadWithChunkedTextAndMedia as sendZalouserPayloadWithChunkedTextAndMedia } from "../../../src/plugin-sdk/zalouser.js";
-import {
-  loadBundledPluginTestApiSync,
-  resolveRelativeBundledPluginPublicModuleId,
-} from "../../../src/test-utils/bundled-plugin-public-surface.js";
+import { loadBundledPluginTestApiSync } from "../../../src/test-utils/bundled-plugin-public-surface.js";
 
 type ChannelSendResponse = { ok?: boolean; messageId?: string };
 type SendMessageZalo = (
@@ -45,16 +42,8 @@ const { sendMessageZalouser, parseZalouserOutboundTarget } = loadBundledPluginTe
 }>("zalouser");
 
 const { zaloTestApiModuleId, zalouserTestApiModuleId } = vi.hoisted(() => ({
-  zaloTestApiModuleId: resolveRelativeBundledPluginPublicModuleId({
-    fromModuleUrl: import.meta.url,
-    pluginId: "zalo",
-    artifactBasename: "test-api.js",
-  }),
-  zalouserTestApiModuleId: resolveRelativeBundledPluginPublicModuleId({
-    fromModuleUrl: import.meta.url,
-    pluginId: "zalouser",
-    artifactBasename: "test-api.js",
-  }),
+  zaloTestApiModuleId: "../../../extensions/zalo/test-api.js",
+  zalouserTestApiModuleId: "../../../extensions/zalouser/test-api.js",
 }));
 
 vi.mock(zaloTestApiModuleId, async (importOriginal) => {
