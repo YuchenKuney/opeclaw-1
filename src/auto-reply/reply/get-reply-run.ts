@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
 import { resolveSessionAuthProfileOverride } from "../../agents/auth-profiles/session-override.js";
 import type { ExecToolDefaults } from "../../agents/bash-tools.js";
 import { resolveFastModeState } from "../../agents/fast-mode.js";
@@ -7,6 +8,7 @@ import { resolveGroupSessionKey } from "../../config/sessions/group.js";
 import {
   resolveSessionFilePath,
   resolveSessionFilePathOptions,
+  resolveSessionTranscriptPath,
 } from "../../config/sessions/paths.js";
 import type { SessionEntry } from "../../config/sessions/types.js";
 import { logVerbose } from "../../globals.js";
@@ -57,6 +59,12 @@ let sessionStoreRuntimePromise: Promise<
   typeof import("../../config/sessions/store.runtime.js")
 > | null = null;
 
+const FAST_LANE_MAX_PROMPT_CHARS = 80;
+const FAST_LANE_QUICK_MESSAGE_PATTERN =
+  /^(?:yes|no|ok|okay|sure|thanks|thx|got it|cancel|stop|never mind|nevermind)$/i;
+const FAST_LANE_SYSTEM_PROMPT =
+  "Fast-lane turn: keep response concise and do not call tools unless absolutely required.";
+
 function loadPiEmbeddedRuntime() {
   piEmbeddedRuntimePromise ??= import("../../agents/pi-embedded.runtime.js");
   return piEmbeddedRuntimePromise;
@@ -80,6 +88,20 @@ function loadSessionUpdatesRuntime() {
 function loadSessionStoreRuntime() {
   sessionStoreRuntimePromise ??= import("../../config/sessions/store.runtime.js");
   return sessionStoreRuntimePromise;
+}
+
+function isFastLaneCandidateMessage(text: string, cfg: OpenClawConfig): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return false;
+  }
+  if (trimmed.length > FAST_LANE_MAX_PROMPT_CHARS || trimmed.includes("\n")) {
+    return false;
+  }
+  if (hasControlCommand(trimmed, cfg)) {
+    return false;
+  }
+  return FAST_LANE_QUICK_MESSAGE_PATTERN.test(trimmed);
 }
 
 function buildResetSessionNoticeText(params: {
@@ -518,7 +540,7 @@ export async function runPreparedReply(
     isNewSession,
   });
   const authProfileIdSource = sessionEntry?.authProfileOverrideSource;
-  const followupRun = {
+  let followupRun = {
     prompt: queuedBody,
     messageId: sessionCtx.MessageSidFull ?? sessionCtx.MessageSid,
     summaryLine: baseBodyTrimmedRaw,
@@ -583,33 +605,85 @@ export async function runPreparedReply(
       ...(isReasoningTagProvider(provider) ? { enforceFinalTag: true } : {}),
     },
   };
+  let runQueueKey = queueKey;
+  let fastLaneFilesToCleanup: string[] = [];
+  const shouldUseFastLane =
+    isActive &&
+    shouldFollowup &&
+    opts?.isHeartbeat !== true &&
+    !isStreaming &&
+    isFastLaneCandidateMessage(baseBodyTrimmedRaw, cfg);
+  let forceRunNowWhenActive = false;
+  if (shouldUseFastLane) {
+    const transientSessionId = `fastlane-${crypto.randomUUID()}`;
+    const transientSessionFile = resolveSessionFilePath(
+      transientSessionId,
+      undefined,
+      resolveSessionFilePathOptions({ agentId, storePath }),
+    );
+    fastLaneFilesToCleanup = Array.from(
+      new Set([
+        transientSessionFile,
+        resolveSessionTranscriptPath(transientSessionId, agentId),
+      ].filter((candidate): candidate is string => candidate.trim().length > 0)),
+    );
+    const transientQueueKey = `fastlane:${transientSessionId}`;
+    runQueueKey = transientQueueKey;
+    followupRun = {
+      ...followupRun,
+      run: {
+        ...followupRun.run,
+        sessionId: transientSessionId,
+        // Keep parent session key so system-event routing stays on the real lane.
+        sessionKey,
+        sessionFile: transientSessionFile,
+        extraSystemPrompt: [followupRun.run.extraSystemPrompt, FAST_LANE_SYSTEM_PROMPT]
+          .filter(Boolean)
+          .join("\n\n"),
+      },
+    };
+    forceRunNowWhenActive = true;
+  }
 
   const { runReplyAgent } = await loadAgentRunnerRuntime();
-  return runReplyAgent({
-    commandBody: prefixedCommandBody,
-    followupRun,
-    queueKey,
-    resolvedQueue,
-    shouldSteer,
-    shouldFollowup,
-    isActive,
-    isRunActive: () => isEmbeddedPiRunActive(sessionIdFinal),
-    isStreaming,
-    opts,
-    typing,
-    sessionEntry,
-    sessionStore,
-    sessionKey,
-    storePath,
-    defaultModel,
-    agentCfgContextTokens: agentCfg?.contextTokens,
-    resolvedVerboseLevel: resolvedVerboseLevel ?? "off",
-    isNewSession,
-    blockStreamingEnabled,
-    blockReplyChunking,
-    resolvedBlockStreamingBreak,
-    sessionCtx,
-    shouldInjectGroupIntro,
-    typingMode,
-  });
+  try {
+    return await runReplyAgent({
+      commandBody: prefixedCommandBody,
+      followupRun,
+      queueKey: runQueueKey,
+      resolvedQueue,
+      shouldSteer,
+      shouldFollowup,
+      isActive,
+      forceRunNowWhenActive,
+      isRunActive: () => isEmbeddedPiRunActive(sessionIdFinal),
+      isStreaming,
+      opts,
+      typing,
+      sessionEntry: shouldUseFastLane ? undefined : sessionEntry,
+      sessionStore: shouldUseFastLane ? undefined : sessionStore,
+      sessionKey,
+      storePath: shouldUseFastLane ? undefined : storePath,
+      defaultModel,
+      agentCfgContextTokens: agentCfg?.contextTokens,
+      resolvedVerboseLevel: resolvedVerboseLevel ?? "off",
+      isNewSession: shouldUseFastLane ? true : isNewSession,
+      blockStreamingEnabled,
+      blockReplyChunking,
+      resolvedBlockStreamingBreak,
+      sessionCtx,
+      shouldInjectGroupIntro,
+      typingMode,
+    });
+  } finally {
+    if (fastLaneFilesToCleanup.length > 0) {
+      for (const filePath of fastLaneFilesToCleanup) {
+        try {
+          fs.unlinkSync(filePath);
+        } catch {
+          // Best-effort cleanup for transient fast-lane transcripts.
+        }
+      }
+    }
+  }
 }
