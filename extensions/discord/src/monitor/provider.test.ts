@@ -111,17 +111,20 @@ describe("monitorDiscordProvider", () => {
     expect(clientConstructorOptionsMock).toHaveBeenCalledTimes(1);
     const opts = clientConstructorOptionsMock.mock.calls[0]?.[0] as {
       eventQueue?: { listenerTimeout?: number };
+      requestOptions?: { fetch?: typeof fetch };
     };
     return opts.eventQueue;
   };
 
   const getConstructedClientOptions = (): {
     eventQueue?: { listenerTimeout?: number };
+    requestOptions?: { fetch?: typeof fetch };
   } => {
     expect(clientConstructorOptionsMock).toHaveBeenCalledTimes(1);
     return (
       (clientConstructorOptionsMock.mock.calls[0]?.[0] as {
         eventQueue?: { listenerTimeout?: number };
+        requestOptions?: { fetch?: typeof fetch };
       }) ?? {}
     );
   };
@@ -540,6 +543,27 @@ describe("monitorDiscordProvider", () => {
 
     const eventQueue = getConstructedEventQueue();
     expect(eventQueue?.listenerTimeout).toBe(300_000);
+  });
+
+  it("injects requestOptions.fetch into Carbon Client when a Discord proxy is configured", async () => {
+    resolveDiscordAccountMock.mockReturnValue({
+      accountId: "default",
+      token: "MTIz.abc.def",
+      config: {
+        commands: { native: true, nativeSkills: false },
+        voice: { enabled: false },
+        agentComponents: { enabled: false },
+        execApprovals: { enabled: false },
+        proxy: "http://proxy.test:8080",
+      },
+    });
+
+    await monitorDiscordProvider({
+      config: baseConfig(),
+      runtime: baseRuntime(),
+    });
+
+    expect(getConstructedClientOptions().requestOptions?.fetch).toEqual(expect.any(Function));
   });
 
   it("does not reuse eventQueue.listenerTimeout as the queued inbound worker timeout", async () => {

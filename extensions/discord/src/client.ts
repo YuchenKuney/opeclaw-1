@@ -3,6 +3,7 @@ import { loadConfig } from "openclaw/plugin-sdk/config-runtime";
 import type { RetryConfig } from "openclaw/plugin-sdk/infra-runtime";
 import type { RetryRunner } from "openclaw/plugin-sdk/infra-runtime";
 import { normalizeAccountId } from "openclaw/plugin-sdk/routing";
+import { makeProxyFetch } from "../../../src/infra/net/proxy-fetch.js";
 import {
   mergeDiscordAccountConfig,
   resolveDiscordAccount,
@@ -30,8 +31,56 @@ function resolveToken(params: { accountId: string; fallbackToken?: string }) {
   return fallback;
 }
 
-function resolveRest(token: string, rest?: RequestClient) {
-  return rest ?? new RequestClient(token);
+function resolveDiscordProxyUrl(
+  account: Pick<ResolvedDiscordAccount, "config">,
+  cfg?: ReturnType<typeof loadConfig>,
+): string | undefined {
+  const accountProxy = account.config.proxy?.trim();
+  if (accountProxy) {
+    return accountProxy;
+  }
+
+  const channelProxy = cfg?.channels?.discord?.proxy;
+  if (typeof channelProxy !== "string") {
+    return undefined;
+  }
+
+  const trimmed = channelProxy.trim();
+  return trimmed || undefined;
+}
+
+export function resolveDiscordProxyFetchForAccount(
+  account: Pick<ResolvedDiscordAccount, "config">,
+  cfg?: ReturnType<typeof loadConfig>,
+): typeof fetch | undefined {
+  const proxy = resolveDiscordProxyUrl(account, cfg);
+  return proxy ? makeProxyFetch(proxy) : undefined;
+}
+
+export function resolveDiscordProxyFetch(
+  opts: Pick<DiscordClientOpts, "cfg" | "accountId">,
+  cfg?: ReturnType<typeof loadConfig>,
+): typeof fetch | undefined {
+  const resolvedCfg = opts.cfg ?? cfg ?? loadConfig();
+  const account = resolveAccountWithoutToken({
+    cfg: resolvedCfg,
+    accountId: opts.accountId,
+  });
+  return resolveDiscordProxyFetchForAccount(account);
+}
+
+function resolveRest(
+  token: string,
+  account: ResolvedDiscordAccount,
+  cfg: ReturnType<typeof loadConfig>,
+  rest?: RequestClient,
+) {
+  if (rest) {
+    return rest;
+  }
+
+  const proxyFetch = resolveDiscordProxyFetchForAccount(account, cfg);
+  return new RequestClient(token, proxyFetch ? { fetch: proxyFetch } : undefined);
 }
 
 function resolveAccountWithoutToken(params: {
@@ -67,7 +116,7 @@ export function createDiscordRestClient(
       accountId: account.accountId,
       fallbackToken: account.token,
     });
-  const rest = resolveRest(token, opts.rest);
+  const rest = resolveRest(token, account, resolvedCfg, opts.rest);
   return { token, rest, account };
 }
 
