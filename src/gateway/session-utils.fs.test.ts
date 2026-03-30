@@ -1006,6 +1006,11 @@ describe("readLatestSessionUsageFromTranscriptAsync", () => {
     storePath = nextStorePath;
   });
 
+  afterEach(() => {
+    setSessionUsageTranscriptMaxBytes(undefined);
+    setSessionUsageTranscriptMaxLineChars(undefined);
+  });
+
   test("streams transcript reads without using fs.promises.readFile", async () => {
     const sessionId = "usage-async-stream";
     writeTranscript(tmpDir, sessionId, [

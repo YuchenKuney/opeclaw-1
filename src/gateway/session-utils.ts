@@ -28,6 +28,7 @@ import {
   buildGroupDisplayName,
   canonicalizeMainSessionAlias,
   loadSessionStore,
+  resolveAllAgentSessionStoreTargets,
   resolveAllAgentSessionStoreTargetsSync,
   resolveAgentMainSessionKey,
   resolveFreshSessionTotalTokens,
@@ -37,6 +38,7 @@ import {
   type SessionStoreTarget,
   type SessionScope,
 } from "../config/sessions.js";
+import { applySessionStoreMigrations } from "../config/sessions/store-migrations.js";
 import { openBoundaryFileSync } from "../infra/boundary-file-read.js";
 import {
   normalizeAgentId,
@@ -1014,6 +1016,78 @@ export function loadCombinedSessionStoreForGateway(cfg: OpenClawConfig): {
   return { storePath, store: combined, sourceStorePaths };
 }
 
+function isSessionStoreRecord(value: unknown): value is Record<string, SessionEntry> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+async function loadSessionStoreForPrewarm(
+  storePath: string,
+): Promise<Record<string, SessionEntry>> {
+  try {
+    const raw = await fs.promises.readFile(storePath, "utf-8");
+    const parsed = JSON.parse(raw);
+    if (!isSessionStoreRecord(parsed)) {
+      return {};
+    }
+    applySessionStoreMigrations(parsed);
+    return structuredClone(parsed);
+  } catch {
+    return {};
+  }
+}
+
+async function loadCombinedSessionStoreForGatewayAsync(cfg: OpenClawConfig): Promise<{
+  storePath: string;
+  store: Record<string, SessionEntry>;
+  sourceStorePaths: Map<string, string>;
+}> {
+  const storeConfig = cfg.session?.store;
+  const sourceStorePaths = new Map<string, string>();
+  if (storeConfig && !isStorePathTemplate(storeConfig)) {
+    const storePath = resolveStorePath(storeConfig);
+    const defaultAgentId = normalizeAgentId(resolveDefaultAgentId(cfg));
+    const store = await loadSessionStoreForPrewarm(storePath);
+    const combined: Record<string, SessionEntry> = {};
+    for (const [key, entry] of Object.entries(store)) {
+      const canonicalKey = canonicalizeSessionKeyForAgent(defaultAgentId, key);
+      mergeSessionEntryIntoCombined({
+        cfg,
+        combined,
+        sourceStorePaths,
+        entry,
+        agentId: defaultAgentId,
+        canonicalKey,
+        sourceStorePath: storePath,
+      });
+    }
+    return { storePath, store: combined, sourceStorePaths };
+  }
+
+  const targets = await resolveAllAgentSessionStoreTargets(cfg);
+  const combined: Record<string, SessionEntry> = {};
+  for (const target of targets) {
+    const agentId = target.agentId;
+    const storePath = target.storePath;
+    const store = await loadSessionStoreForPrewarm(storePath);
+    for (const [key, entry] of Object.entries(store)) {
+      const canonicalKey = canonicalizeSessionKeyForAgent(agentId, key);
+      mergeSessionEntryIntoCombined({
+        cfg,
+        combined,
+        sourceStorePaths,
+        entry,
+        agentId,
+        canonicalKey,
+        sourceStorePath: storePath,
+      });
+    }
+  }
+
+  const combinedStorePath =
+    typeof storeConfig === "string" && storeConfig.trim() ? storeConfig.trim() : "(multiple)";
+  return { storePath: combinedStorePath, store: combined, sourceStorePaths };
+}
+
 export function getSessionDefaults(cfg: OpenClawConfig): GatewaySessionsDefaults {
   const resolved = resolveConfiguredModelRef({
     cfg,
@@ -1501,7 +1575,7 @@ export async function prewarmSessionUsageCache(params: {
     Math.min(64, cfg.gateway?.sessionsList?.prewarmConcurrency ?? DEFAULT_PREWARM_CONCURRENCY),
   );
 
-  const { storePath, store, sourceStorePaths } = loadCombinedSessionStoreForGateway(cfg);
+  const { storePath, store, sourceStorePaths } = await loadCombinedSessionStoreForGatewayAsync(cfg);
   const resolvedStorePath = storePath === "(multiple)" ? undefined : storePath;
   const entries = Object.entries(store);
   const toWarm: Array<{
