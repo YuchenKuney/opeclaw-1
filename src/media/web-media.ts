@@ -6,6 +6,7 @@ import type { SsrFPolicy } from "../infra/net/ssrf.js";
 import { resolveUserPath } from "../utils.js";
 import { maxBytesForKind, type MediaKind } from "./constants.js";
 import { fetchRemoteMedia } from "./fetch.js";
+import { runFfprobe } from "./ffmpeg-exec.js";
 import {
   convertHeicToJpeg,
   hasAlphaChannel,
@@ -18,7 +19,7 @@ import {
   LocalMediaAccessError,
   type LocalMediaAccessErrorCode,
 } from "./local-media-access.js";
-import { detectMime, extensionForMime, kindFromMime } from "./mime.js";
+import { detectMime, extensionForMime, getFileExtension, kindFromMime } from "./mime.js";
 
 export { getDefaultLocalRoots, LocalMediaAccessError };
 export type { LocalMediaAccessErrorCode };
@@ -66,6 +67,11 @@ const HEIC_MIME_RE = /^image\/hei[cf]$/i;
 const HEIC_EXT_RE = /\.(heic|heif)$/i;
 const MB = 1024 * 1024;
 
+function normalizeMimeType(contentType?: string): string | undefined {
+  const normalized = contentType?.split(";", 1)[0]?.trim().toLowerCase();
+  return normalized || undefined;
+}
+
 function formatMb(bytes: number, digits = 2): string {
   return (bytes / MB).toFixed(digits);
 }
@@ -79,13 +85,59 @@ function formatCapReduce(label: string, cap: number, size: number): string {
 }
 
 function isHeicSource(opts: { contentType?: string; fileName?: string }): boolean {
-  if (opts.contentType && HEIC_MIME_RE.test(opts.contentType.trim())) {
+  const normalizedContentType = normalizeMimeType(opts.contentType);
+  if (normalizedContentType && HEIC_MIME_RE.test(normalizedContentType)) {
     return true;
   }
   if (opts.fileName && HEIC_EXT_RE.test(opts.fileName.trim())) {
     return true;
   }
   return false;
+}
+
+function shouldConvertHeicBuffer(opts: { contentType?: string; fileName?: string }): boolean {
+  if (!isHeicSource(opts)) {
+    return false;
+  }
+  const normalizedContentType = normalizeMimeType(opts.contentType);
+  if (!normalizedContentType) {
+    return true;
+  }
+  return HEIC_MIME_RE.test(normalizedContentType);
+}
+
+async function normalizeAudioOnlyWebmMime(
+  filePath: string,
+  contentType?: string,
+): Promise<string | undefined> {
+  if (contentType !== "video/webm" || getFileExtension(filePath) !== ".webm") {
+    return contentType;
+  }
+
+  try {
+    const stdout = await runFfprobe([
+      "-v",
+      "error",
+      "-show_entries",
+      "stream=codec_type",
+      "-of",
+      "default=noprint_wrappers=1:nokey=1",
+      filePath,
+    ]);
+    const streamKinds = new Set(
+      stdout
+        .split(/\r?\n/)
+        .map((value) => value.trim().toLowerCase())
+        .filter(Boolean),
+    );
+    if (streamKinds.has("audio") && !streamKinds.has("video")) {
+      return "audio/webm";
+    }
+  } catch {
+    // Keep the original type when ffprobe is unavailable or the file cannot be probed.
+  }
+
+  return contentType;
 }
 
 function toJpegFileName(fileName?: string): string | undefined {
@@ -136,7 +188,10 @@ async function optimizeImageWithFallback(params: {
   meta?: { contentType?: string; fileName?: string };
 }): Promise<OptimizedImage> {
   const { buffer, cap, meta } = params;
-  const isPng = meta?.contentType === "image/png" || meta?.fileName?.toLowerCase().endsWith(".png");
+  const sourceLooksHeic = isHeicSource(meta ?? {});
+  const isPng =
+    !sourceLooksHeic &&
+    (meta?.contentType === "image/png" || meta?.fileName?.toLowerCase().endsWith(".png"));
   const hasAlpha = isPng && (await hasAlphaChannel(buffer));
 
   if (hasAlpha) {
@@ -316,7 +371,8 @@ async function loadWebMediaInternal(
       throw err;
     }
   }
-  const mime = await detectMime({ buffer: data, filePath: mediaUrl });
+  const detectedMime = await detectMime({ buffer: data, filePath: mediaUrl });
+  const mime = await normalizeAudioOnlyWebmMime(mediaUrl, detectedMime);
   const kind = kindFromMime(mime);
   let fileName = path.basename(mediaUrl) || undefined;
   if (fileName && !path.extname(fileName) && mime) {
@@ -367,7 +423,7 @@ export async function optimizeImageToJpeg(
 }> {
   // Try a grid of sizes/qualities until under the limit.
   let source = buffer;
-  if (isHeicSource(opts)) {
+  if (shouldConvertHeicBuffer(opts)) {
     try {
       source = await convertHeicToJpeg(buffer);
     } catch (err) {

@@ -13,6 +13,7 @@ import type {
   ToolHandlerContext,
 } from "./pi-embedded-subscribe.handlers.types.js";
 import {
+  extractToolResultAudioAsVoice,
   extractToolResultMediaArtifact,
   extractMessagingToolSend,
   extractToolErrorMessage,
@@ -301,7 +302,7 @@ async function emitToolResultOutput(params: {
   if (ctx.shouldEmitToolOutput()) {
     const outputText = extractToolResultText(sanitizedResult);
     if (outputText) {
-      ctx.emitToolOutput(toolName, meta, outputText, result);
+      ctx.emitToolOutput(toolName, meta, outputText, extractToolResultAudioAsVoice(result));
     }
     if (!hasStructuredMedia) {
       return;
