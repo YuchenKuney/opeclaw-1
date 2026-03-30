@@ -2578,6 +2578,57 @@ describe("prewarmSessionUsageCache", () => {
     await prewarmSessionUsageCache({ cfg, log });
     // No error means usageCacheMaxEntries was accepted
   });
+
+  test("caps usage prewarm to the most recently updated cache-sized subset", async () => {
+    const storePath = path.join(tmpDir, "sessions.json");
+    const now = Date.now();
+    const store: Record<string, SessionEntry> = {
+      old: {
+        sessionId: "prewarm-old",
+        updatedAt: now - 3_000,
+        totalTokens: 0,
+        totalTokensFresh: false,
+      } as SessionEntry,
+      recent: {
+        sessionId: "prewarm-recent",
+        updatedAt: now - 2_000,
+        totalTokens: 0,
+        totalTokensFresh: false,
+      } as SessionEntry,
+      newest: {
+        sessionId: "prewarm-newest",
+        updatedAt: now - 1_000,
+        totalTokens: 0,
+        totalTokensFresh: false,
+      } as SessionEntry,
+    };
+    writeStore(storePath, store);
+    writeTranscript(tmpDir, "prewarm-old", 100);
+    writeTranscript(tmpDir, "prewarm-recent", 200);
+    writeTranscript(tmpDir, "prewarm-newest", 300);
+
+    const log = { info: vi.fn(), warn: vi.fn() };
+    const cfg = {
+      session: { store: storePath },
+      gateway: { sessionsList: { prewarmUsageCache: true, usageCacheMaxEntries: 2 } },
+    } as OpenClawConfig;
+
+    await prewarmSessionUsageCache({ cfg, log });
+
+    const warnMessages = log.warn.mock.calls.map((c: unknown[]) => String(c[0]));
+    expect(
+      warnMessages.some(
+        (m: string) =>
+          m.includes("3 sessions need usage warming") &&
+          m.includes("only warm the 2 most recently updated usage entries"),
+      ),
+    ).toBe(true);
+    const infoMessages = log.info.mock.calls.map((c: unknown[]) => String(c[0]));
+    expect(infoMessages.some((m: string) => m.includes("warming 3 session"))).toBe(true);
+    expect(infoMessages.some((m: string) => m.includes("usage=2") && m.includes("title=3"))).toBe(
+      true,
+    );
+  });
 });
 
 describe("gateway.sessionsList config validation", () => {

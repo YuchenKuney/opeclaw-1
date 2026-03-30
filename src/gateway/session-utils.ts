@@ -1584,6 +1584,7 @@ export async function prewarmSessionUsageCache(params: {
     sessionFile?: string;
     agentId: string;
     needsUsage: boolean;
+    updatedAt: number;
   }> = [];
 
   for (const [key, entry] of entries) {
@@ -1606,6 +1607,7 @@ export async function prewarmSessionUsageCache(params: {
       sessionFile: entry.sessionFile,
       agentId,
       needsUsage,
+      updatedAt: entry.updatedAt ?? 0,
     });
   }
 
@@ -1615,15 +1617,25 @@ export async function prewarmSessionUsageCache(params: {
 
   const usageCount = toWarm.filter((t) => t.needsUsage).length;
   const currentMax = getSessionUsageCacheMaxEntries();
+  let usagePrewarmSessionIds: Set<string> | undefined;
   if (usageCount > currentMax) {
+    usagePrewarmSessionIds = new Set(
+      toWarm
+        .filter((t) => t.needsUsage)
+        .toSorted((a, b) => b.updatedAt - a.updatedAt)
+        .slice(0, currentMax)
+        .map((item) => item.sessionId),
+    );
     log.warn(
       `[sessions] prewarm: ${usageCount} sessions need usage warming but usageCacheMaxEntries is ${currentMax}. ` +
-        `Only the last ${currentMax} will remain cached. Consider increasing gateway.sessionsList.usageCacheMaxEntries.`,
+        `Prewarm will only warm the ${currentMax} most recently updated usage entries. ` +
+        `Consider increasing gateway.sessionsList.usageCacheMaxEntries.`,
     );
   }
+  const plannedUsageCount = usagePrewarmSessionIds?.size ?? usageCount;
 
   log.info(
-    `[sessions] prewarm: warming ${toWarm.length} session(s) (${usageCount} usage + ${toWarm.length} title, concurrency=${concurrency})`,
+    `[sessions] prewarm: warming ${toWarm.length} session(s) (${plannedUsageCount} usage + ${toWarm.length} title, concurrency=${concurrency})`,
   );
 
   let usageAttempted = 0;
@@ -1633,7 +1645,10 @@ export async function prewarmSessionUsageCache(params: {
 
   const tasks = toWarm.map((item) => async () => {
     // Warm usage cache (async I/O)
-    if (item.needsUsage) {
+    if (
+      item.needsUsage &&
+      (!usagePrewarmSessionIds || usagePrewarmSessionIds.has(item.sessionId))
+    ) {
       const result = await readLatestSessionUsageFromTranscriptAsync(
         item.sessionId,
         item.storePath,
