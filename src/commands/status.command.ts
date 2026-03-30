@@ -394,6 +394,13 @@ export async function statusCommand(
           summary.tasks.failures > 0
             ? warn(`${summary.tasks.failures} issue${summary.tasks.failures === 1 ? "" : "s"}`)
             : muted("no issues"),
+          summary.taskAudit.errors > 0
+            ? warn(
+                `audit ${summary.taskAudit.errors} error${summary.taskAudit.errors === 1 ? "" : "s"} · ${summary.taskAudit.warnings} warn`,
+              )
+            : summary.taskAudit.warnings > 0
+              ? muted(`audit ${summary.taskAudit.warnings} warn`)
+              : muted("audit clean"),
           `${summary.tasks.total} tracked`,
         ].join(" · ")
       : muted("none");
@@ -514,7 +521,7 @@ export async function statusCommand(
     { Item: "Plugin compatibility", Value: pluginCompatibilityValue },
     { Item: "Probes", Value: probesValue },
     { Item: "Events", Value: eventsValue },
-    { Item: "Tasks", Value: tasksValue },
+    { Item: "Detached runs", Value: tasksValue },
     { Item: "Heartbeat", Value: heartbeatValue },
     ...(lastHeartbeatValue ? [{ Item: "Last heartbeat", Value: lastHeartbeatValue }] : []),
     {
@@ -536,6 +543,14 @@ export async function statusCommand(
       rows: overviewRows,
     }).trimEnd(),
   );
+  if (summary.taskAudit.errors > 0) {
+    runtime.log("");
+    runtime.log(
+      theme.muted(
+        `Detached run maintenance: ${formatCliCommand("openclaw tasks maintenance --apply")}`,
+      ),
+    );
+  }
 
   if (pluginCompatibility.length > 0) {
     runtime.log("");
