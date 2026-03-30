@@ -137,12 +137,20 @@ export function resolveMessageId(entry: Record<string, unknown>): string | undef
   );
 }
 
+/**
+ * Build a `content` array for an MCP tool result.
+ * When `data` is provided the full payload is JSON-serialized into `content`
+ * so that standard MCP clients (Cursor, Claude.ai) receive actionable data.
+ * `count` is kept as a fallback for callers that don't pass `data`.
+ */
 export function summarizeResult(
   label: string,
   count: number,
+  data?: unknown,
 ): { content: Array<{ type: "text"; text: string }> } {
+  const text = data !== undefined ? JSON.stringify({ [label]: data }) : `${label}: ${count}`;
   return {
-    content: [{ type: "text", text: `${label}: ${count}` }],
+    content: [{ type: "text", text }],
   };
 }
 
