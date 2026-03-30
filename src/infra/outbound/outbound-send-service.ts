@@ -27,6 +27,7 @@ export type OutboundSendContext = {
   params: Record<string, unknown>;
   /** Active agent id for per-agent outbound media root scoping. */
   agentId?: string;
+  ignoreConfiguredRootsForMedia?: boolean;
   accountId?: string | null;
   gateway?: OutboundGatewayContext;
   toolContext?: ChannelThreadingToolContext;
@@ -66,6 +67,7 @@ async function tryHandleWithPluginAction(params: {
     cfg: params.ctx.cfg,
     agentId: params.ctx.agentId ?? params.ctx.mirror?.agentId,
     mediaSources: collectActionMediaSources(params.ctx.params),
+    ignoreConfiguredRoots: params.ctx.ignoreConfiguredRootsForMedia,
   });
   const handled = await dispatchChannelMessageAction({
     channel: params.ctx.channel,
