@@ -69,10 +69,29 @@ export async function updateSessionStoreAfterAgentRun(params: {
     updatedAt: Date.now(),
     contextTokens,
   };
+
+  const lastModel = entry.model;
+  const lastProvider = entry.modelProvider;
+  const modelChanged =
+    (lastModel !== undefined && lastModel !== modelUsed) ||
+    (lastProvider !== undefined && lastProvider !== providerUsed);
+
   setSessionRuntimeModel(next, {
     provider: providerUsed,
     model: modelUsed,
   });
+
+  if (modelChanged) {
+    next.totalTokens = undefined;
+    next.totalTokensFresh = false;
+    next.totalTokensEstimate = undefined;
+  } else if (entry.totalTokens !== undefined && entry.totalTokensFresh !== false) {
+    // Always prefer a confirmed fresh total as the estimate baseline.
+    next.totalTokensEstimate = entry.totalTokens;
+  } else if (entry.totalTokensEstimate !== undefined) {
+    next.totalTokensEstimate = entry.totalTokensEstimate;
+  }
+
   if (isCliProvider(providerUsed, cfg)) {
     const cliSessionBinding = result.meta.agentMeta?.cliSessionBinding;
     if (cliSessionBinding?.sessionId?.trim()) {
@@ -88,38 +107,74 @@ export async function updateSessionStoreAfterAgentRun(params: {
   if (result.meta.systemPromptReport) {
     next.systemPromptReport = result.meta.systemPromptReport;
   }
-  if (hasNonzeroUsage(usage)) {
-    const input = usage.input ?? 0;
-    const output = usage.output ?? 0;
+  if (hasNonzeroUsage(usage) || (typeof promptTokens === "number" && promptTokens >= 0)) {
+    const input = usage?.input;
+    const output = usage?.output;
     const totalTokens = deriveSessionTotalTokens({
       usage: promptTokens ? undefined : usage,
       contextTokens,
       promptTokens,
     });
-    const runEstimatedCostUsd = resolveNonNegativeNumber(
-      estimateUsageCost({
-        usage,
-        cost: resolveModelCostConfig({
-          provider: providerUsed,
-          model: modelUsed,
-          config: cfg,
-        }),
-      }),
-    );
-    next.inputTokens = input;
-    next.outputTokens = output;
-    if (typeof totalTokens === "number" && Number.isFinite(totalTokens) && totalTokens > 0) {
+    const runEstimatedCostUsd = usage
+      ? resolveNonNegativeNumber(
+          estimateUsageCost({
+            usage,
+            cost: resolveModelCostConfig({
+              provider: providerUsed,
+              model: modelUsed,
+              config: cfg,
+            }),
+          }),
+        )
+      : undefined;
+    const lastCallUsage = result.meta.agentMeta?.lastCallUsage;
+    const hasCurrentUsage =
+      hasNonzeroUsage(usage) ||
+      Boolean(lastCallUsage) ||
+      (typeof promptTokens === "number" && promptTokens >= 0);
+    const useFallback = !modelChanged && !hasCurrentUsage;
+    next.inputTokens = input ?? (useFallback ? entry.inputTokens : undefined);
+    next.outputTokens = output ?? (useFallback ? entry.outputTokens : undefined);
+    const prevEstimate = entry.totalTokensEstimate;
+    const prevTotal = entry.totalTokens;
+    const prevWasZero = prevEstimate === 0 || (prevEstimate === undefined && prevTotal === 0);
+
+    const hasFreshContextSnapshot =
+      hasNonzeroUsage(lastCallUsage) || (typeof promptTokens === "number" && promptTokens >= 0);
+
+    if (typeof totalTokens === "number" && Number.isFinite(totalTokens) && totalTokens >= 0) {
       next.totalTokens = totalTokens;
-      next.totalTokensFresh = true;
-    } else {
-      next.totalTokens = undefined;
-      next.totalTokensFresh = false;
+      next.totalTokensFresh = totalTokens > 0 || hasFreshContextSnapshot || prevWasZero;
+
+      if (modelChanged) {
+        next.totalTokensEstimate = undefined;
+      } else {
+        if (totalTokens > 0 || (totalTokens === 0 && next.totalTokensFresh)) {
+          next.totalTokensEstimate = totalTokens;
+        }
+        if (totalTokens === 0 && !next.totalTokensFresh) {
+          const fallback = prevEstimate ?? prevTotal;
+          if (fallback !== undefined && fallback > 0) {
+            next.totalTokensEstimate = fallback;
+          }
+        }
+      }
     }
-    next.cacheRead = usage.cacheRead ?? 0;
-    next.cacheWrite = usage.cacheWrite ?? 0;
+    next.cacheRead = usage?.cacheRead ?? (useFallback ? entry.cacheRead : undefined);
+    next.cacheWrite = usage?.cacheWrite ?? (useFallback ? entry.cacheWrite : undefined);
     if (runEstimatedCostUsd !== undefined) {
       next.estimatedCostUsd =
         (resolveNonNegativeNumber(entry.estimatedCostUsd) ?? 0) + runEstimatedCostUsd;
+    }
+  } else {
+    if (modelChanged) {
+      next.inputTokens = undefined;
+      next.outputTokens = undefined;
+      next.totalTokens = undefined;
+      next.totalTokensFresh = false;
+      next.cacheRead = undefined;
+      next.cacheWrite = undefined;
+      next.totalTokensEstimate = undefined;
     }
   }
   if (compactionsThisRun > 0) {

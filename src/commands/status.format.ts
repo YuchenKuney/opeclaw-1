@@ -18,13 +18,14 @@ export const formatTokensCompact = (
     SessionStatus,
     | "inputTokens"
     | "totalTokens"
+    | "totalTokensEstimate"
     | "contextTokens"
     | "percentUsed"
     | "cacheRead"
     | "cacheWrite"
   >,
 ) => {
-  const used = sess.totalTokens;
+  const used = sess.totalTokens ?? sess.totalTokensEstimate;
   const ctx = sess.contextTokens;
   const cacheRead = sess.cacheRead;
   const cacheWrite = sess.cacheWrite;
