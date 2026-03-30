@@ -4,52 +4,71 @@ import { createOperatorApprovalsGatewayClient } from "../gateway/operator-approv
 import type { EventFrame } from "../gateway/protocol/index.js";
 import { createSubsystemLogger } from "../logging/subsystem.js";
 import type { ExecApprovalRequest, ExecApprovalResolved } from "./exec-approvals.js";
+import type { PluginApprovalRequest, PluginApprovalResolved } from "./plugin-approvals.js";
 
-type PendingApprovalEntry<TPending> = {
-  request: ExecApprovalRequest;
+type ApprovalRequestEvent = ExecApprovalRequest | PluginApprovalRequest;
+type ApprovalResolvedEvent = ExecApprovalResolved | PluginApprovalResolved;
+
+export type ExecApprovalChannelRuntimeEventKind = "exec" | "plugin";
+
+type PendingApprovalEntry<TPending, TRequest extends ApprovalRequestEvent> = {
+  request: TRequest;
   entries: TPending[];
   timeoutId: NodeJS.Timeout | null;
 };
 
-export type ExecApprovalChannelRuntimeAdapter<TPending> = {
+export type ExecApprovalChannelRuntimeAdapter<
+  TPending,
+  TRequest extends ApprovalRequestEvent = ExecApprovalRequest,
+  TResolved extends ApprovalResolvedEvent = ExecApprovalResolved,
+> = {
   label: string;
   clientDisplayName: string;
   cfg: OpenClawConfig;
   gatewayUrl?: string;
+  eventKinds?: readonly ExecApprovalChannelRuntimeEventKind[];
   isConfigured: () => boolean;
-  shouldHandle: (request: ExecApprovalRequest) => boolean;
-  deliverRequested: (request: ExecApprovalRequest) => Promise<TPending[]>;
+  shouldHandle: (request: TRequest) => boolean;
+  deliverRequested: (request: TRequest) => Promise<TPending[]>;
   finalizeResolved: (params: {
-    request: ExecApprovalRequest;
-    resolved: ExecApprovalResolved;
+    request: TRequest;
+    resolved: TResolved;
     entries: TPending[];
   }) => Promise<void>;
   finalizeExpired?: (params: {
-    request: ExecApprovalRequest;
+    request: TRequest;
     entries: TPending[];
   }) => Promise<void>;
   nowMs?: () => number;
 };
 
-export type ExecApprovalChannelRuntime = {
+export type ExecApprovalChannelRuntime<
+  TRequest extends ApprovalRequestEvent = ExecApprovalRequest,
+  TResolved extends ApprovalResolvedEvent = ExecApprovalResolved,
+> = {
   start: () => Promise<void>;
   stop: () => Promise<void>;
-  handleRequested: (request: ExecApprovalRequest) => Promise<void>;
-  handleResolved: (resolved: ExecApprovalResolved) => Promise<void>;
+  handleRequested: (request: TRequest) => Promise<void>;
+  handleResolved: (resolved: TResolved) => Promise<void>;
   handleExpired: (approvalId: string) => Promise<void>;
   request: <T = unknown>(method: string, params: Record<string, unknown>) => Promise<T>;
 };
 
-export function createExecApprovalChannelRuntime<TPending>(
-  adapter: ExecApprovalChannelRuntimeAdapter<TPending>,
-): ExecApprovalChannelRuntime {
+export function createExecApprovalChannelRuntime<
+  TPending,
+  TRequest extends ApprovalRequestEvent = ExecApprovalRequest,
+  TResolved extends ApprovalResolvedEvent = ExecApprovalResolved,
+>(
+  adapter: ExecApprovalChannelRuntimeAdapter<TPending, TRequest, TResolved>,
+): ExecApprovalChannelRuntime<TRequest, TResolved> {
   const log = createSubsystemLogger(adapter.label);
   const nowMs = adapter.nowMs ?? Date.now;
-  const pending = new Map<string, PendingApprovalEntry<TPending>>();
+  const eventKinds = new Set<ExecApprovalChannelRuntimeEventKind>(adapter.eventKinds ?? ["exec"]);
+  const pending = new Map<string, PendingApprovalEntry<TPending, TRequest>>();
   let gatewayClient: GatewayClient | null = null;
   let started = false;
 
-  const clearPendingEntry = (approvalId: string): PendingApprovalEntry<TPending> | null => {
+  const clearPendingEntry = (approvalId: string): PendingApprovalEntry<TPending, TRequest> | null => {
     const entry = pending.get(approvalId);
     if (!entry) {
       return null;
@@ -73,7 +92,7 @@ export function createExecApprovalChannelRuntime<TPending>(
     });
   };
 
-  const handleRequested = async (request: ExecApprovalRequest): Promise<void> => {
+  const handleRequested = async (request: TRequest): Promise<void> => {
     if (!adapter.shouldHandle(request)) {
       return;
     }
@@ -101,7 +120,7 @@ export function createExecApprovalChannelRuntime<TPending>(
     });
   };
 
-  const handleResolved = async (resolved: ExecApprovalResolved): Promise<void> => {
+  const handleResolved = async (resolved: TResolved): Promise<void> => {
     const entry = clearPendingEntry(resolved.id);
     if (!entry) {
       return;
@@ -115,12 +134,20 @@ export function createExecApprovalChannelRuntime<TPending>(
   };
 
   const handleGatewayEvent = (evt: EventFrame): void => {
-    if (evt.event === "exec.approval.requested") {
-      void handleRequested(evt.payload as ExecApprovalRequest);
+    if (evt.event === "exec.approval.requested" && eventKinds.has("exec")) {
+      void handleRequested(evt.payload as TRequest);
       return;
     }
-    if (evt.event === "exec.approval.resolved") {
-      void handleResolved(evt.payload as ExecApprovalResolved);
+    if (evt.event === "plugin.approval.requested" && eventKinds.has("plugin")) {
+      void handleRequested(evt.payload as TRequest);
+      return;
+    }
+    if (evt.event === "exec.approval.resolved" && eventKinds.has("exec")) {
+      void handleResolved(evt.payload as TResolved);
+      return;
+    }
+    if (evt.event === "plugin.approval.resolved" && eventKinds.has("plugin")) {
+      void handleResolved(evt.payload as TResolved);
     }
   };
 

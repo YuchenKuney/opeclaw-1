@@ -46,7 +46,7 @@ const mockRestPatch = vi.hoisted(() => vi.fn());
 const mockRestDelete = vi.hoisted(() => vi.fn());
 const gatewayClientStarts = vi.hoisted(() => vi.fn());
 const gatewayClientStops = vi.hoisted(() => vi.fn());
-const gatewayClientRequests = vi.hoisted(() => vi.fn(async () => ({ ok: true })));
+const gatewayClientRequests = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => ({ ok: true })));
 const gatewayClientParams = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 const mockGatewayClientCtor = vi.hoisted(() => vi.fn());
 const mockResolveGatewayConnectionAuth = vi.hoisted(() => vi.fn());
@@ -85,8 +85,8 @@ vi.mock("openclaw/plugin-sdk/gateway-runtime", async (importOriginal) => {
     stop() {
       gatewayClientStops();
     }
-    async request() {
-      return gatewayClientRequests();
+    async request(...args: unknown[]) {
+      return gatewayClientRequests(...args);
     }
   }
   return {
@@ -140,8 +140,8 @@ vi.mock("../../../../src/gateway/operator-approvals-client.js", async () => {
     stop() {
       gatewayClientStops();
     }
-    async request() {
-      return gatewayClientRequests();
+    async request(...args: unknown[]) {
+      return gatewayClientRequests(...args);
     }
   }
 
@@ -217,6 +217,7 @@ type DiscordExecApprovalHandlerInstance = InstanceType<
 >;
 
 type ExecApprovalRequest = import("./exec-approvals.js").ExecApprovalRequest;
+type PluginApprovalRequest = import("./exec-approvals.js").PluginApprovalRequest;
 type ExecApprovalButtonContext = import("./exec-approvals.js").ExecApprovalButtonContext;
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -295,6 +296,25 @@ function createRequest(
       command: "echo hello",
       cwd: "/home/user",
       host: "gateway",
+      agentId: "test-agent",
+      sessionKey: "agent:test-agent:discord:channel:999888777",
+      ...overrides,
+    },
+    createdAtMs: Date.now(),
+    expiresAtMs: Date.now() + 60000,
+  };
+}
+
+function createPluginRequest(
+  overrides: Partial<PluginApprovalRequest["request"]> = {},
+): PluginApprovalRequest {
+  return {
+    id: "plugin:test-id",
+    request: {
+      title: "Plugin approval required",
+      description: "Allow plugin action",
+      pluginId: "test-plugin",
+      toolName: "test-tool",
       agentId: "test-agent",
       sessionKey: "agent:test-agent:discord:channel:999888777",
       ...overrides,
@@ -966,6 +986,55 @@ describe("DiscordExecApprovalHandler delivery routing", () => {
       Routes.channelMessages("999888777"),
       expect.anything(),
     );
+  });
+
+  it("delivers plugin approvals through the shared runtime flow", async () => {
+    const handler = createHandler({
+      enabled: true,
+      approvers: ["123"],
+      target: "dm",
+    });
+
+    mockSuccessfulDmDelivery({ throwOnUnexpectedRoute: true });
+
+    await handler.handleApprovalRequested(createPluginRequest());
+
+    expect(mockRestPost).toHaveBeenCalledWith(
+      Routes.channelMessages("dm-1"),
+      expect.objectContaining({
+        body: expect.objectContaining({
+          components: expect.arrayContaining([
+            expect.objectContaining({
+              components: expect.arrayContaining([
+                expect.objectContaining({
+                  content: expect.stringContaining("Plugin Approval Required"),
+                }),
+                expect.objectContaining({
+                  content: expect.stringContaining("Plugin approval required"),
+                }),
+              ]),
+            }),
+          ]),
+        }),
+      }),
+    );
+  });
+});
+
+describe("DiscordExecApprovalHandler resolve routing", () => {
+  it("routes plugin approval ids through plugin.approval.resolve", async () => {
+    const handler = createHandler({
+      enabled: true,
+      approvers: ["123"],
+    });
+
+    await handler.start();
+    await expect(handler.resolveApproval("plugin:test-id", "allow-once")).resolves.toBe(true);
+
+    expect(gatewayClientRequests).toHaveBeenCalledWith("plugin.approval.resolve", {
+      id: "plugin:test-id",
+      decision: "allow-once",
+    });
   });
 });
 

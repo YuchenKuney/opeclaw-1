@@ -126,4 +126,61 @@ describe("createExecApprovalChannelRuntime", () => {
       decision: "deny",
     });
   });
+
+  it("subscribes to plugin approval events when requested", async () => {
+    const deliverRequested = vi.fn(async (request) => [{ id: request.id }]);
+    const finalizeResolved = vi.fn(async () => undefined);
+    const runtime = createExecApprovalChannelRuntime({
+      label: "test/plugin-approvals",
+      clientDisplayName: "Test Plugin Approvals",
+      cfg: {} as never,
+      eventKinds: ["plugin"],
+      isConfigured: () => true,
+      shouldHandle: () => true,
+      deliverRequested,
+      finalizeResolved,
+    });
+
+    await runtime.start();
+    const clientParams = mockCreateOperatorApprovalsGatewayClient.mock.calls[0]?.[0] as
+      | { onEvent?: (evt: { event: string; payload: unknown }) => void }
+      | undefined;
+    expect(clientParams?.onEvent).toBeTypeOf("function");
+
+    clientParams?.onEvent?.({
+      event: "plugin.approval.requested",
+      payload: {
+        id: "plugin:abc",
+        request: {
+          title: "Plugin approval",
+          description: "Let plugin proceed",
+        },
+        createdAtMs: 1000,
+        expiresAtMs: 2000,
+      },
+    });
+    await vi.waitFor(() => {
+      expect(deliverRequested).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: "plugin:abc",
+        }),
+      );
+    });
+
+    clientParams?.onEvent?.({
+      event: "plugin.approval.resolved",
+      payload: {
+        id: "plugin:abc",
+        decision: "allow-once",
+        ts: 1500,
+      },
+    });
+    await vi.waitFor(() => {
+      expect(finalizeResolved).toHaveBeenCalledWith({
+        request: expect.objectContaining({ id: "plugin:abc" }),
+        resolved: expect.objectContaining({ id: "plugin:abc", decision: "allow-once" }),
+        entries: [{ id: "plugin:abc" }],
+      });
+    });
+  });
 });
