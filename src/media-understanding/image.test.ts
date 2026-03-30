@@ -86,6 +86,18 @@ describe("describeImageWithModel", () => {
       }),
       discoverModels: discoverModelsMock,
     }));
+    // Prevent plugin discovery filesystem scan (discoverOpenClawPlugins) from running on every
+    // vi.resetModules() cycle — bundled hooks don't affect this test's routing/auth assertions.
+    vi.doMock("../plugins/provider-runtime.js", async (importOriginal) => {
+      const actual = await importOriginal<typeof import("../plugins/provider-runtime.js")>();
+      return {
+        ...actual,
+        normalizeProviderResolvedModelWithPlugin: () => undefined,
+        runProviderDynamicModel: () => undefined,
+        prepareProviderDynamicModel: async () => {},
+        resolveProviderBuiltInModelSuppression: () => undefined,
+      };
+    });
     ({ describeImageWithModel } = await import("./image.js"));
     vi.clearAllMocks();
     fetchMock.mockResolvedValue({
