@@ -53,10 +53,15 @@ import {
   resolveAvatarMime,
 } from "../shared/avatar-policy.js";
 import { normalizeSessionDeliveryFields } from "../utils/delivery-context.js";
+import { runTasksWithConcurrency } from "../utils/run-with-concurrency.js";
 import { estimateUsageCost, resolveModelCostConfig } from "../utils/usage-format.js";
 import {
+  applyConfiguredSessionUsageGuardrails,
+  getSessionUsageCacheMaxEntries,
   readLatestSessionUsageFromTranscript,
+  readLatestSessionUsageFromTranscriptAsync,
   readSessionTitleFieldsFromTranscript,
+  readSessionTitleFieldsFromTranscriptAsync,
 } from "./session-utils.fs.js";
 import type {
   GatewayAgentRow,
@@ -66,6 +71,7 @@ import type {
 } from "./session-utils.types.js";
 
 export {
+  applyConfiguredSessionUsageGuardrails,
   archiveFileOnDisk,
   archiveSessionTranscripts,
   attachOpenClawTranscriptMeta,
@@ -927,11 +933,13 @@ export function resolveGatewaySessionStoreTarget(params: {
 function mergeSessionEntryIntoCombined(params: {
   cfg: OpenClawConfig;
   combined: Record<string, SessionEntry>;
+  sourceStorePaths: Map<string, string>;
   entry: SessionEntry;
   agentId: string;
   canonicalKey: string;
+  sourceStorePath: string;
 }) {
-  const { cfg, combined, entry, agentId, canonicalKey } = params;
+  const { cfg, combined, sourceStorePaths, entry, agentId, canonicalKey, sourceStorePath } = params;
   const existing = combined[canonicalKey];
 
   if (existing && (existing.updatedAt ?? 0) > (entry.updatedAt ?? 0)) {
@@ -950,14 +958,17 @@ function mergeSessionEntryIntoCombined(params: {
         entry.spawnedBy ?? existing?.spawnedBy,
       ),
     };
+    sourceStorePaths.set(canonicalKey, sourceStorePath);
   }
 }
 
 export function loadCombinedSessionStoreForGateway(cfg: OpenClawConfig): {
   storePath: string;
   store: Record<string, SessionEntry>;
+  sourceStorePaths: Map<string, string>;
 } {
   const storeConfig = cfg.session?.store;
+  const sourceStorePaths = new Map<string, string>();
   if (storeConfig && !isStorePathTemplate(storeConfig)) {
     const storePath = resolveStorePath(storeConfig);
     const defaultAgentId = normalizeAgentId(resolveDefaultAgentId(cfg));
@@ -968,12 +979,14 @@ export function loadCombinedSessionStoreForGateway(cfg: OpenClawConfig): {
       mergeSessionEntryIntoCombined({
         cfg,
         combined,
+        sourceStorePaths,
         entry,
         agentId: defaultAgentId,
         canonicalKey,
+        sourceStorePath: storePath,
       });
     }
-    return { storePath, store: combined };
+    return { storePath, store: combined, sourceStorePaths };
   }
 
   const targets = resolveAllAgentSessionStoreTargetsSync(cfg);
@@ -987,16 +1000,18 @@ export function loadCombinedSessionStoreForGateway(cfg: OpenClawConfig): {
       mergeSessionEntryIntoCombined({
         cfg,
         combined,
+        sourceStorePaths,
         entry,
         agentId,
         canonicalKey,
+        sourceStorePath: storePath,
       });
     }
   }
 
   const storePath =
     typeof storeConfig === "string" && storeConfig.trim() ? storeConfig.trim() : "(multiple)";
-  return { storePath, store: combined };
+  return { storePath, store: combined, sourceStorePaths };
 }
 
 export function getSessionDefaults(cfg: OpenClawConfig): GatewaySessionsDefaults {
@@ -1435,4 +1450,148 @@ export function listSessionsFromStore(params: {
     defaults: getSessionDefaults(cfg),
     sessions,
   };
+}
+
+function needsTranscriptUsageFallback(params: {
+  cfg: OpenClawConfig;
+  entry?: SessionEntry;
+  fallbackProvider?: string;
+  fallbackModel?: string;
+}): boolean {
+  return (
+    resolvePositiveNumber(resolveFreshSessionTotalTokens(params.entry)) === undefined ||
+    resolvePositiveNumber(params.entry?.contextTokens) === undefined ||
+    resolveEstimatedSessionCostUsd({
+      cfg: params.cfg,
+      provider: params.fallbackProvider,
+      model: params.fallbackModel,
+      entry: params.entry,
+    }) === undefined
+  );
+}
+
+const DEFAULT_PREWARM_CONCURRENCY = 16;
+
+/**
+ * Pre-warm the session transcript caches (usage and title) by reading
+ * transcript files at gateway startup. Runs in the background so gateway
+ * startup is not delayed. Uses async I/O with bounded concurrency.
+ */
+export async function prewarmSessionUsageCache(params: {
+  cfg: OpenClawConfig;
+  log: { info: (msg: string) => void; warn: (msg: string) => void };
+}): Promise<void> {
+  const { cfg, log } = params;
+  // Re-apply the configured guardrails before the deferred prewarm kicks off so
+  // callers that invoke this helper directly keep the current limits.
+  applyConfiguredSessionUsageGuardrails(cfg);
+
+  // Yield to the macrotask queue so the synchronous store scan below
+  // does not block early HTTP request handling. The HTTP server is
+  // already listening when startGatewaySidecars runs, so a microtask
+  // yield (Promise.resolve) is not sufficient.
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+  if (cfg.gateway?.sessionsList?.prewarmUsageCache !== true) {
+    return;
+  }
+
+  const concurrency = Math.max(
+    1,
+    Math.min(64, cfg.gateway?.sessionsList?.prewarmConcurrency ?? DEFAULT_PREWARM_CONCURRENCY),
+  );
+
+  const { storePath, store, sourceStorePaths } = loadCombinedSessionStoreForGateway(cfg);
+  const resolvedStorePath = storePath === "(multiple)" ? undefined : storePath;
+  const entries = Object.entries(store);
+  const toWarm: Array<{
+    sessionId: string;
+    storePath?: string;
+    sessionFile?: string;
+    agentId: string;
+    needsUsage: boolean;
+  }> = [];
+
+  for (const [key, entry] of entries) {
+    if (isCronRunSessionKey(key) || !entry?.sessionId) {
+      continue;
+    }
+    const parsed = parseAgentSessionKey(key);
+    const agentId = parsed?.agentId ? normalizeAgentId(parsed.agentId) : resolveDefaultAgentId(cfg);
+    const resolvedModel = resolveSessionModelIdentityRef(cfg, entry, agentId);
+    const needsUsage = needsTranscriptUsageFallback({
+      cfg,
+      entry,
+      fallbackProvider: resolvedModel.provider,
+      fallbackModel: resolvedModel.model,
+    });
+    // Always warm title cache; only warm usage cache when metadata is missing.
+    toWarm.push({
+      sessionId: entry.sessionId,
+      storePath: sourceStorePaths.get(key) ?? resolvedStorePath,
+      sessionFile: entry.sessionFile,
+      agentId,
+      needsUsage,
+    });
+  }
+
+  if (toWarm.length === 0) {
+    return;
+  }
+
+  const usageCount = toWarm.filter((t) => t.needsUsage).length;
+  const currentMax = getSessionUsageCacheMaxEntries();
+  if (usageCount > currentMax) {
+    log.warn(
+      `[sessions] prewarm: ${usageCount} sessions need usage warming but usageCacheMaxEntries is ${currentMax}. ` +
+        `Only the last ${currentMax} will remain cached. Consider increasing gateway.sessionsList.usageCacheMaxEntries.`,
+    );
+  }
+
+  log.info(
+    `[sessions] prewarm: warming ${toWarm.length} session(s) (${usageCount} usage + ${toWarm.length} title, concurrency=${concurrency})`,
+  );
+
+  let usageAttempted = 0;
+  let usageFound = 0;
+  let titleWarmed = 0;
+  let failed = 0;
+
+  const tasks = toWarm.map((item) => async () => {
+    // Warm usage cache (async I/O)
+    if (item.needsUsage) {
+      const result = await readLatestSessionUsageFromTranscriptAsync(
+        item.sessionId,
+        item.storePath,
+        item.sessionFile,
+        item.agentId,
+      );
+      usageAttempted++;
+      if (result !== null) {
+        usageFound++;
+      }
+    }
+    // Warm title cache with bounded async head/tail reads so background prewarm
+    // does not serialize thousands of synchronous file reads on the event loop.
+    await readSessionTitleFieldsFromTranscriptAsync(
+      item.sessionId,
+      item.storePath,
+      item.sessionFile,
+      item.agentId,
+    );
+    titleWarmed++;
+  });
+
+  await runTasksWithConcurrency({
+    tasks,
+    limit: concurrency,
+    errorMode: "continue",
+    onTaskError: () => {
+      failed++;
+    },
+  });
+
+  log.info(
+    `[sessions] prewarm: done (usage=${usageFound}/${usageAttempted} title=${titleWarmed} failed=${failed})`,
+  );
 }
