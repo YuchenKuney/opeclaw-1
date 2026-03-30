@@ -10,6 +10,24 @@ import { pluginSdkEntrypoints } from "./entrypoints.js";
 
 const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const REPO_ROOT = resolve(ROOT_DIR, "..");
+const { resolveNpmRunner } = (await import(
+  new URL("../../scripts/stage-bundled-plugin-runtime-deps.mjs", import.meta.url).href
+)) as {
+  resolveNpmRunner: (params?: {
+    execPath?: string;
+    npmArgs?: string[];
+    existsSync?: (candidate: string) => boolean;
+    env?: NodeJS.ProcessEnv;
+    platform?: NodeJS.Platform;
+    comSpec?: string;
+  }) => {
+    command: string;
+    args: string[];
+    shell: boolean;
+    env?: NodeJS.ProcessEnv;
+    windowsVerbatimArguments?: boolean;
+  };
+};
 const PUBLIC_CONTRACT_REFERENCE_FILES = [
   "docs/plugins/architecture.md",
   "src/plugin-sdk/subpaths.test.ts",
