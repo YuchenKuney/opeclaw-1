@@ -54,6 +54,24 @@ const resolveGatewayPort = vi.fn((_cfg?: unknown, _env?: unknown) => 18789);
 const resolveStateDir = vi.fn(
   (env: NodeJS.ProcessEnv) => env.OPENCLAW_STATE_DIR ?? "/tmp/openclaw-cli",
 );
+const collectWindowsGatewayStatus = vi.fn(
+  async (_env?: NodeJS.ProcessEnv, _params?: unknown) => ({
+    serviceMode: "scheduled-task" as const,
+    taskName: "OpenClaw Gateway",
+    taskRegistered: true,
+    startupEntryInstalled: false,
+    taskScriptPath: "C:\\Users\\user\\.openclaw\\gateway\\OpenClaw Gateway.cmd",
+    registrationDetail: "Scheduled Task is registered as OpenClaw Gateway.",
+    logDir: "C:\\Users\\user\\.openclaw\\logs\\gateway",
+    stdoutPath: "C:\\Users\\user\\.openclaw\\logs\\gateway\\gateway.out.log",
+    stderrPath: "C:\\Users\\user\\.openclaw\\logs\\gateway\\gateway.err.log",
+    wsl: {
+      wslExeAvailable: true,
+      defaultDistroReachable: true,
+      systemdEnabled: true,
+    },
+  }),
+);
 const resolveConfigPath = vi.fn((env: NodeJS.ProcessEnv, stateDir: string) => {
   return env.OPENCLAW_CONFIG_PATH ?? `${stateDir}/openclaw.json`;
 });
@@ -69,6 +87,26 @@ let cliLoadedConfig: Record<string, unknown> = {
     bind: "loopback",
   },
 };
+
+const originalPlatformDescriptor = Object.getOwnPropertyDescriptor(process, "platform");
+
+function setPlatform(value: NodeJS.Platform) {
+  if (!originalPlatformDescriptor) {
+    throw new Error("missing process.platform descriptor");
+  }
+  Object.defineProperty(process, "platform", {
+    configurable: true,
+    enumerable: originalPlatformDescriptor.enumerable ?? false,
+    value,
+  });
+}
+
+function restorePlatform() {
+  if (!originalPlatformDescriptor) {
+    return;
+  }
+  Object.defineProperty(process, "platform", originalPlatformDescriptor);
+}
 
 vi.mock("../../config/config.js", () => ({
   createConfigIO: ({ configPath }: { configPath: string }) => {
@@ -108,6 +146,11 @@ vi.mock("../../daemon/service.js", () => ({
       readCommand: serviceReadCommand,
       readRuntime: serviceReadRuntime,
     }),
+}));
+
+vi.mock("../../daemon/windows-status.js", () => ({
+  collectWindowsGatewayStatus: (env?: NodeJS.ProcessEnv, params?: unknown) =>
+    collectWindowsGatewayStatus(env, params),
 }));
 
 vi.mock("../../gateway/net.js", () => ({
@@ -159,6 +202,7 @@ describe("gatherDaemonStatus", () => {
     callGatewayStatusProbe.mockClear();
     loadGatewayTlsRuntime.mockClear();
     inspectGatewayRestart.mockClear();
+    collectWindowsGatewayStatus.mockClear();
     daemonLoadedConfig = {
       gateway: {
         bind: "lan",
@@ -175,6 +219,7 @@ describe("gatherDaemonStatus", () => {
 
   afterEach(() => {
     envSnapshot.restore();
+    restorePlatform();
   });
 
   it("uses wss probe URL and forwards TLS fingerprint when daemon TLS is enabled", async () => {
@@ -522,5 +567,33 @@ describe("gatherDaemonStatus", () => {
       healthy: false,
       staleGatewayPids: [9000],
     });
+  });
+
+  it("includes Windows logs and status details in JSON output", async () => {
+    setPlatform("win32");
+
+    const status = await gatherDaemonStatus({
+      rpc: {},
+      probe: false,
+      deep: false,
+    });
+
+    expect(collectWindowsGatewayStatus).toHaveBeenCalledWith(
+      expect.objectContaining({
+        OPENCLAW_CONFIG_PATH: "/tmp/openclaw-daemon/openclaw.json",
+      }),
+      expect.objectContaining({
+        taskRegistered: true,
+        runtimeStatus: "running",
+        portListening: false,
+      }),
+    );
+    expect(status.logs).toEqual({
+      directory: "C:\\Users\\user\\.openclaw\\logs\\gateway",
+      stdoutPath: "C:\\Users\\user\\.openclaw\\logs\\gateway\\gateway.out.log",
+      stderrPath: "C:\\Users\\user\\.openclaw\\logs\\gateway\\gateway.err.log",
+    });
+    expect(status.windows?.serviceMode).toBe("scheduled-task");
+    expect(status.windows?.registrationDetail).toContain("Scheduled Task");
   });
 });
